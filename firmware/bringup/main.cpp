@@ -1,5 +1,5 @@
 // Bring-up of the breadboard: set and read every line by hand, find which
-// output reaches which input, and take the Sharp's device select and printer bytes.
+// output reaches which input, and take the Sharp's device select, printer bytes and disk bytes.
 // Commands come over USB serial, or the UART on GP0 and GP1.
 
 #include <cctype>
@@ -12,8 +12,7 @@
 #include "pico/stdlib.h"
 #include "pico/util/queue.h"
 
-#include "printer.hpp"
-#include "select.hpp"
+#include "port.hpp"
 
 namespace {
 
@@ -38,13 +37,6 @@ struct Edge {
     std::uint16_t dout, xout; // ADC counts
 };
 
-// From the port's core to the console: a select, a printer byte, or the bits of a lost one.
-struct Event {
-    enum class Kind : std::uint8_t { Select, Byte, LostBits } kind;
-    std::uint8_t value;
-    SelectResult select;
-};
-
 queue_t events;
 queue_t edges;
 volatile bool tracing = false;
@@ -52,6 +44,7 @@ volatile std::uint32_t lostEdges = 0;
 volatile bool monitorWanted = false;
 volatile bool monitorRuns = false;
 volatile std::uint32_t lostEvents = 0;
+volatile std::uint32_t slowest = 0; // µs from reading the lines to setting ACK
 bool driving = false;
 std::uint32_t pulled = kInputMask; // inputs whose internal pull-down is on
 
@@ -150,8 +143,7 @@ void portCore() {
     for (;;) {
         while (!monitorWanted) tight_loop_contents();
         monitorRuns = true;
-        Select select;
-        PrinterBytes printer;
+        Port port(send);
         bool ack = false;
         std::uint32_t linesWere = 0, recorded = 0;
         while (monitorWanted) {
@@ -167,18 +159,12 @@ void portCore() {
                 if (!queue_try_add(&edges, &e)) lostEdges = lostEdges + 1;
             }
             linesWere = lines;
-            const bool xout = in >> kXout & 1, busy = in >> kBusy & 1, dout = in >> kDout & 1;
-            if (xout && printer.on()) {
-                const int bits = printer.stop();
-                if (bits) send({Event::Kind::LostBits, static_cast<std::uint8_t>(bits), {}});
-            }
-            const SelectResult r = select.step(now, xout, busy, dout);
-            const auto byte = printer.step(busy, dout);
-            ack = select.ack() || printer.ack();
+            // The GPIOs of the data lines are in the order of c1403::kIo1 to kDin.
+            port.step(time_us_64(), {(in >> kBusy & 1) != 0, (in >> kXout & 1) != 0,
+                                     static_cast<std::uint8_t>(in >> kNibble & 0xF)});
+            ack = port.ack();
             gpio_put(kAck, ack);
-            if (r.kind != SelectResult::Kind::None) send({Event::Kind::Select, 0, r});
-            if (r.kind == SelectResult::Kind::Code && r.code == 0x20) printer.start();
-            if (byte) send({Event::Kind::Byte, *byte, {}});
+            if (const std::uint32_t took = time_us_32() - now; took > slowest) slowest = took;
         }
         gpio_put(kAck, false);
         monitorRuns = false;
@@ -209,7 +195,7 @@ const char* meaning(std::uint8_t code) {
 void print(const SelectResult& r) {
     const unsigned ms = r.micros / 1000;
     const char* dout = r.doutAtStart ? "high" : "low";
-    if (r.kind == SelectResult::Kind::Code) {
+    if (r.complete) {
         printf("select %02X  %s  (%u ms, DOUT %s at the start)\n", r.code, meaning(r.code), ms, dout);
     } else {
         printf("select ABORTED after %u bits%s  (%u ms, DOUT %s at the start)\n", r.bits,
@@ -241,6 +227,9 @@ void print(std::uint8_t byte) {
     length = 0;
 }
 
+// The bytes of a disk frame, on one line until something else comes.
+void printDisk(std::uint8_t byte, bool first) { printf(first ? "disk bytes: %02X" : " %02X", byte); }
+
 void print(const Edge& e) {
     static std::uint32_t lines = 0, start = 0, last = 0;
     const std::uint32_t changed = e.lines ^ lines;
@@ -266,6 +255,7 @@ void status() {
         printf("\nanalog: GP26 (DOUT) %u mV, GP27 (XOUT) %u mV", millivolts(analog(0)), millivolts(analog(1)));
     printf("\nout: ACK=%d XIN=%d, data lines %s, select monitor %s\n", gpio_get_out_level(kAck),
            gpio_get_out_level(kXin), driving ? "driven" : "released", monitorRuns ? "on" : "off");
+    if (monitorRuns) printf("slowest answer: %lu us, and 2 to 3 us for the filter\n", static_cast<unsigned long>(slowest));
 }
 
 // The inputs that follow an output: high with it and low without it.
@@ -386,7 +376,7 @@ int main() {
     queue_init(&edges, sizeof(Edge), 2048);
     multicore_launch_core1(portCore);
 
-    bool connected = false;
+    bool connected = false, inDisk = false;
     std::uint32_t lostShown = 0, lostEdgesShown = 0;
     for (;;) {
         // Slow blinking: the firmware runs. Fast: the select monitor is on.
@@ -405,13 +395,17 @@ int main() {
         }
         Event event;
         while (queue_try_remove(&events, &event)) {
-            if (event.kind == Event::Kind::Select) print(event.select);
-            else if (event.kind == Event::Kind::Byte) print(event.value);
+            const bool disk = event.kind == Event::Kind::DiskByte;
+            if (inDisk && !disk) printf("\n");
+            if (disk) printDisk(event.value, !inDisk);
+            else if (event.kind == Event::Kind::Select) print(event.select);
+            else if (event.kind == Event::Kind::PrinterByte) print(event.value);
             else printf("printer byte LOST after %u bits: a new select began\n", event.value);
+            inDisk = disk;
         }
         if (lostShown != lostEvents) {
             lostShown = lostEvents;
-            printf("%lu selects or printer bytes not shown\n", static_cast<unsigned long>(lostShown));
+            printf("%lu selects or bytes not shown\n", static_cast<unsigned long>(lostShown));
         }
         const int c = getchar_timeout_us(1000);
         if (c >= 0) command(c);

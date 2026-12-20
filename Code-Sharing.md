@@ -79,8 +79,8 @@ about 100 of the Pico's 264 KB, and a long data file wouldn't fit at all.
 
 | # | Where | Work | Done when |
 |---|---|---|---|
-| 1 | Calc-U | steps 1 to 3 | all its tests pass unchanged |
-| 2 | here | the script and the pinned copy; the test firmware uses it instead of its own `select.hpp` and `printer.hpp` | `LPRINT` and `LLIST` work as today, on the PC-1402 and the PC-1403 |
+| 1, done | Calc-U | steps 1 to 3 | all its tests pass unchanged |
+| 2, done | here | the script and the pinned copy; the test firmware uses it instead of its own `select.hpp` and `printer.hpp` | `LPRINT` and `LLIST` work as today, on the PC-1402 and the PC-1403 |
 | 3 | here | the real firmware: USB serial with the frames of §6, the printer first | the printed text arrives in `sde` |
 | 4 | Sharp-Data-Exchange | the text conversion for the PC-1403's `LOAD` in `libsharpdx` | its tests: LF, CR LF, CR, with and without 1A |
 | 5 | Calc-U | steps 4 and 5 | its tests pass; new ones for the pieces and for one and two drives |

@@ -1,6 +1,7 @@
 # Bring-up firmware
 
-Tests the breadboard, first alone and then with a Sharp. It is not the start of the real firmware.
+Tests the breadboard, first alone and then with a Sharp. It is not the start of the real firmware,
+but it already runs the port code that Calc-U-1403 and the real firmware share ([port11.sh](../port11.sh) fetches it).
 
 ## Build and load
 
@@ -40,9 +41,9 @@ Then plug in USB, type `m` (the LED blinks fast) and switch the Sharp on. Don't 
 | On a PC-1403 | Expected |
 |---|---|
 | `LPRINT "A"` | `select 0F`, `select 20`, `printer code 0F`, `select 20`, then the line and `printer code 0E` |
-| `FILES "X:"` | `select 41` |
+| `FILES "X:"` | `select 41`, then `disk bytes:` with the command 05, the name and a sum |
 
-`FILES` then ends with ERROR 8, because nothing takes the bytes after its select. On a PC-1401 or PC-1402 only printing
+`FILES` then ends with ERROR 8, because nothing answers. On a PC-1401 or PC-1402 only printing
 works: `LLIST`, or `LPRINT` in a program. "ABORTED after 0 bits" means that
 it didn't see ACK go high (Specification, H1).
 
@@ -54,6 +55,6 @@ pull-down only where it finds one. Unplug the Sharp for this.
 ## The logic's own test
 
 ```
-c++ -std=c++17 -Wall -Wextra firmware/bringup/select_test.cpp -o firmware/bringup/build/select_test
-firmware/bringup/build/select_test
+c++ -std=c++20 -Wall -Wextra -Ifirmware/port11 firmware/bringup/port_test.cpp firmware/port11/Port11/Ce1*Wire.cpp -o firmware/bringup/build/port_test
+firmware/bringup/build/port_test
 ```
