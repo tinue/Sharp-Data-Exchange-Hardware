@@ -48,22 +48,20 @@ The Sharp doesn't notice the wait: it waits up to about 10 s for an answer.
 | 2 | The clock rate becomes a parameter. The select gets a minimum time for XOUT, 0 in the emulator and 1 ms here, so that tape tones don't start one | none |
 | 3 | The printer's port part is taken out of `Ce126p` into a `Ce126pWire`, as the drive has one. It reports bytes and the cassette's on and off | none |
 | 4 | Files are read and written in pieces. The two existing disks keep their whole-file functions behind a small adapter | none intended. The largest change |
-| 5 | Text conversion moves to `libsharpdx`; the number of drives is set from outside, see below | none intended |
+| 5 | The number of drives is set from outside, see below | none intended |
 
 Steps 1 to 3 are enough for the printer and the cassette's select. Step 4 is needed only before the drive. Whole files
 would work for small programs, but a `LOAD` holds the file about three times (file, answer, queue), so 32 KB would take
 about 100 of the Pico's 264 KB, and a long data file wouldn't fit at all.
 
-**Step 5, where the drive itself changes** (both decided):
+**Step 5, where the drive itself changes** (decided):
 
 | Point | Calc-U today | Then |
 |---|---|---|
-| Text files at `LOAD` | the drive turns a bare LF into CR and adds 1A | `libsharpdx` does it, on the computer, as all conversions. Calc-U's disks call it, and so does `sde`. The drive passes the bytes on |
 | Y: | X:'s disk when Y: has none | the program says how many drives there are. **One:** there is no Y:, so a `COPY` between the letters asks for the other disk. **Two:** each has its own disk, and an empty one gives 15 |
 
-- **`libsharpdx` needs a new function for this.** Its text conversion today is for the PC-1600: it also changes the
-  characters from UTF-8, and it refuses what the Sharp doesn't have. The drive's present conversion changes only line
-  ends and the 1A. What the new one does with characters is to be settled with it.
+- The drive passes a file's bytes on as they are. A text with bare LFs as line ends doesn't load; `sde convert` writes
+  it with CR LF.
 - `sde` sets the number of drives with a new message, `DRIVES` (specification, §6.3). One folder is one drive; a
   folder and a floppy image are two. Calc-U sets one while its Y: has no disk, so it behaves as today.
 
@@ -85,8 +83,7 @@ on and off, and a nibble 0 looks like none. Until then `firmware/bringup/port.hp
 | 1, done | Calc-U | steps 1 to 3 | all its tests pass unchanged |
 | 2, done | here | the script and the pinned copy; the test firmware uses it instead of its own `select.hpp` and `printer.hpp` | `LPRINT` and `LLIST` work as today, on the PC-1402 and the PC-1403 |
 | 3, printer done | here | the real firmware: USB serial with the frames of §6, the printer first | the printed text arrives in `sde` |
-| 4 | Sharp-Data-Exchange | the text conversion for the PC-1403's `LOAD` in `libsharpdx` | its tests: LF, CR LF, CR, with and without 1A |
-| 5 | Calc-U | steps 4 and 5 | its tests pass; new ones for the pieces and for one and two drives |
-| 6 | here | the drive over USB | step 5 of the specification's §9 |
+| 4 | Calc-U | steps 4 and 5 | its tests pass; new ones for the pieces and for one and two drives |
+| 5 | here | the drive over USB | step 5 of the specification's §9 |
 
 USB sound (§7) is independent of all this and can be tried at any time.
