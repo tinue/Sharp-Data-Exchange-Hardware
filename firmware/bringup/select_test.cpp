@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <initializer_list>
 
+#include "printer.hpp"
 #include "select.hpp"
 
 #define CHECK(x) do { if (!(x)) { std::printf("line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
@@ -92,6 +93,38 @@ int main() {
         s.xout = true;
         s.run(1);
         CHECK(!s.device.ack());
+    }
+    {   // Printer bytes: every value, ACK low at rest and high while BUSY is.
+        PrinterBytes p;
+        p.step(true, true);
+        CHECK(!p.ack());    // nothing before select 20
+        p.step(false, false);
+        p.start();
+        const auto bit = [&](bool b) {
+            CHECK(!p.ack());
+            CHECK(!p.step(false, b));
+            CHECK(!p.step(true, b));
+            CHECK(p.ack());
+            CHECK(!p.step(true, !b));    // DOUT counts only when BUSY rises
+            const auto done = p.step(false, b);
+            CHECK(!p.ack());
+            return done;
+        };
+        for (int value = 0; value < 256; ++value)
+            for (int i = 0; i < 8; ++i) {
+                const auto done = bit(value >> i & 1);
+                CHECK(done.has_value() == (i == 7));
+                if (done) CHECK(*done == value);
+            }
+        // A select in the middle of a byte drops it and lets ACK go.
+        bit(true), bit(true);
+        p.step(true, true);
+        CHECK(p.stop() == 3 && !p.ack() && !p.on());
+        p.start();
+        for (int i = 0; i < 8; ++i) {
+            const auto done = bit(0x0D >> i & 1);
+            if (i == 7) CHECK(done && *done == 0x0D);
+        }
     }
     std::puts("ok");
 }

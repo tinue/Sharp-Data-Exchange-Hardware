@@ -39,10 +39,11 @@ Then plug in USB, type `m` (the LED blinks fast) and switch the Sharp on. Don't 
 
 | On a PC-1403 | Expected |
 |---|---|
-| `LPRINT "A"` | `select 0F`, then `select 20` |
+| `LPRINT "A"` | `select 0F`, `select 20`, `printer code 0F`, `select 20`, then the line and `printer code 0E` |
 | `FILES "X:"` | `select 41` |
 
-The Sharp then reports an error, because nothing takes the bytes after the select. "ABORTED after 0 bits" means that
+`FILES` then ends with ERROR 8, because nothing takes the bytes after its select. On a PC-1401 or PC-1402 only printing
+works: `LLIST`, or `LPRINT` in a program. "ABORTED after 0 bits" means that
 it didn't see ACK go high (Specification, H1).
 
 Lost bits (`00` for 20, `01` for 41) mean that DOUT is too low at the Pico. To measure it, wire I14 to I10 (DOUT to
