@@ -5,9 +5,9 @@ disk drive and a CE-126P printer and cassette interface. To the computer it is a
 without a driver. [Sharp-Data-Exchange](https://github.com/tinue/Sharp-Data-Exchange) (`sde` and its GUI) supplies
 the files.
 
-**State: the breadboard prototype of v1 is built. It takes what a PC-1403 and a PC-1402 print,
-and a PC-1403 lists, loads and saves files on a test disk in the Pico's memory. The real firmware has its first part: the printer, shown on the
-computer by `sde printer`.**
+**State: the breadboard prototype of v1 is built. What a PC-1403 and a PC-1402 print appears
+on the computer with `sde printer`. With the test firmware a PC-1403 also lists, loads and saves files on a disk in the
+Pico's memory. The disk drive over USB and the cassette are still to come.**
 
 | File | Content |
 |---|---|
