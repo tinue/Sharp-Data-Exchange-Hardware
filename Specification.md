@@ -1,7 +1,6 @@
 # Sharp 11-pin port to USB: specification, v1
 
-Status: 2026-12-20. The breadboard is built and takes a PC-1403's device select. The input
-dividers of §3 gave the Pico too little voltage (1.5 V) and are being changed. Open points are in §10.
+Status: 2026-12-20. The breadboard is built and takes a PC-1403's device select. Open points are in §10.
 
 Marks: **[ROM]** and **[HW]** facts come from the documents below. **[DS]** is a chip's datasheet. **[Choice]** is
 decided here. **[Assumed]** must be checked on hardware.
@@ -58,20 +57,22 @@ A prototype on a breadboard. It is the only design for now; a board comes after 
 |---|---|
 | Raspberry Pi Pico H, RP2040 stepping B2 | USB device with the transfer type sound needs, 264 KB RAM, headers and a socket for the debug probe. Its inputs don't have the RP2350's erratum E9, so they need no buffers |
 | SN74AHCT125N, U2 and U3, at 5 V | raise the outputs from 3.3 V to 5 V. AHCT reads high from 2.0 V [DS]. U2 has ACK, DIN, IO2 and IO1; U3 has XIN and DOUT, and two spare gates. The four data lines can be released together |
-| 47 kΩ before each input | with the Pico's internal pull-down, 50 to 80 kΩ [DS], it divides the Sharp's high to what the Pico allows |
+| 22 kΩ before each input, 33 kΩ from it to ground | divide the Sharp's high to what the Pico allows |
 | 2.2 kΩ in each output to the Sharp | limits the current to under 3 mA if both sides drive a line, as after a BRK |
 
-[Choice] The breadboard is laid out for the fewest pieces to plug in: 14 resistors and capacitors and 24 wires, 12 of them short ones to a rail. A
-circuit board can choose differently, for example real resistors instead of the internal pull-downs.
+[Choice] The breadboard is laid out for few pieces to plug in: 20 resistors and capacitors and 25 wires, 13 of them short ones
+to a rail.
 
-- **One Pico pin serves each data line in both directions.** It is wired to the buffer's input, and through 47 kΩ to
+- **One Pico pin serves each data line in both directions.** It is wired to the buffer's input, and through 22 kΩ to
   its output. §4.1 has the order in which the firmware must switch.
-- **The internal pull-downs of all six inputs must stay on.** They are on after reset [DS]. Without them an input gets
-  the Sharp's full voltage through 47 kΩ.
-- **Don't connect a Sharp with more than 6.0 V between pins 3 and 2.** The three at hand have 5.5 to 5.72 V [HW], which gives
-  the Pico 2.8 to 3.6 V. At 6.0 V it can be 3.78 V, and 3.8 V is the absolute maximum [DS]. From 4.0 V up a high is
-  read safely.
-- An input loads a line with 97 to 129 kΩ, about twice as much as the real CE-140F's 220 kΩ, and pulls it low when nobody
+- **The Pico's internal pull-downs of the six inputs must be off.** They are on after reset [DS] and would lower the
+  inputs too much. They can't replace the 33 kΩ: the prototype's measured about 44 kΩ at 2.4 V instead of the data
+  sheet's 50 to 80 kΩ, and with 47 kΩ in series DOUT reached only 1.5 V during a select, so bits were lost [HW].
+- **Don't connect a Sharp with more than 6.0 V between pins 3 and 2.** It gives the Pico up to 3.74 V, and 3.8 V is the
+  absolute maximum [DS]. The three at hand have 5.5 to 5.72 V at rest [HW], at most 3.57 V at the Pico. A high is read
+  safely from 3.7 V up. A PC-1403 with 5.1 V at rest gives only 3.8 to 3.9 V on DOUT during a select, with a load of
+  57 kΩ as with 202 kΩ. The Pico then gets 2.19 V on DOUT and 2.55 V on XOUT [HW].
+- An input loads a line with about 56 kΩ, four times as much as the real CE-140F's 220 kΩ, and pulls it low when nobody
   drives it (H2).
 - **Sharp's "GND" (pin 2) is the positive rail. It stays open. Ground is pin 3.** A connection between pins 2 and 3
   through the computer's USB ground would short the Sharp's batteries.
@@ -80,7 +81,7 @@ circuit board can choose differently, for example real resistors instead of the 
 - It takes its power from USB, never from the Sharp.
 - Don't leave it plugged into the Sharp without USB for long. Lines the Sharp drives high then feed up to about 2 mA
   each into the unpowered chips.
-- The 47 kΩ make the edges slow. The Pico's inputs have Schmitt triggers, which must stay on. **The firmware ignores
+- The dividers make the edges a little slower. The Pico's inputs have Schmitt triggers, which must stay on. **The firmware ignores
   changes shorter than 2 µs** on all inputs.
 
 ## 4. Firmware: the port
@@ -96,7 +97,7 @@ circuit board can choose differently, for example real resistors instead of the 
 | Debug UART: TX, RX | 0, 1 |
 | Never used (§8.3, E5) | 15 |
 
-At rest: ACK low, XIN low, nibble released, GP19 to GP22 inputs. The firmware drives the nibble only while it sends a
+At rest: ACK low, XIN low, nibble released, GP19 to GP22 inputs, all internal pull-downs of the inputs off. The firmware drives the nibble only while it sends a
 byte to the Sharp:
 
 1. To send: set the four pins' levels, make them outputs, then GP28 low.
@@ -386,8 +387,8 @@ Each step ends with a test that must pass before the next.
 
 | # | Question | Until then |
 |---|---|---|
-| H1 | What level does the Sharp need on ACK, XIN and the data lines? No source gives it. 70 % of 5.72 V would be 4.0 V; the buffer gives a little under 5 V | step 0, then try. If it isn't enough, transistors that switch pin 2 to the line, as in the real CE-140F |
-| H2 | How strong are the Sharp's outputs? The real drive loads them with 220 kΩ, this circuit with about 100 kΩ | step 0. If they are too weak: 100 kΩ in series and 100 kΩ to ground, with the internal pull-downs off |
+| H1 | What level does the Sharp need on ACK, XIN and the data lines? No source gives it; the buffer gives 5.17 V [HW] | a PC-1403 with 5.1 V accepts it on ACK [HW]. XIN and the data lines, and a Sharp with fresh batteries, are still to be tried. If it isn't enough, transistors that switch pin 2 to the line, as in the real CE-140F |
+| H2 | How strong are the Sharp's outputs? On a PC-1403 with 5.1 V at rest DOUT falls to 3.8 V during a select and XOUT to about 4.25 V, whatever the load; this is enough | measure DOUT at the Pico on the other models too, during a select: at least 2.0 V |
 | H3 | A name for the device. It is what the sound settings and `sde config` show | "Sharp Pocket Interface" |
 | H4 | A USB vendor and product ID | a test ID; before others build it, one from [pid.codes](https://pid.codes) |
 | H5 | The connector: 2.5 mm pitch, 11 pins | 2.54 mm pins are off by 0.2 mm at each end if centred. Try |

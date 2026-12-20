@@ -47,7 +47,8 @@ it didn't see ACK go high (Specification, H1).
 
 Lost bits (`00` for 20, `01` for 41) mean that DOUT is too low at the Pico. To measure it, wire I14 to I10 (DOUT to
 GP26) and I17 to I9 (XOUT to GP27): `s` then shows both voltages, and `e` with the monitor records them with every edge.
-`p` switches off DOUT's internal pull-down, if it finds a resistor from J10 to J13 that replaces it.
+At its start, and with `p`, the firmware looks for the 33 kΩ to ground of each input and switches off the internal
+pull-down only where it finds one. Unplug the Sharp for this.
 
 ## The logic's own test
 

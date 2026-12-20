@@ -45,7 +45,7 @@ volatile bool monitorWanted = false;
 volatile bool monitorRuns = false;
 volatile std::uint32_t lostResults = 0;
 bool driving = false;
-bool doutPull = true;
+std::uint32_t pulled = kInputMask; // inputs whose internal pull-down is on
 
 void release() {
     gpio_put(kRelease, true);
@@ -85,10 +85,38 @@ void setUpPins() {
     }
     for (const Line& line : kInputs) {
         gpio_init(line.gpio);
-        // Half of the input's voltage divider: must stay on (§3).
+        // On until findResistors() has found the one that replaces it.
         gpio_pull_down(line.gpio);
         gpio_set_input_hysteresis_enabled(line.gpio, true);
     }
+}
+
+// The internal pull-downs must be off (§3), but only where the 33k to ground is
+// fitted. Without one, an input charged to 3.3 V stays high once nothing pulls.
+void findResistors() {
+    for (const Line& line : kInputs) {
+        gpio_pull_up(line.gpio);
+        sleep_us(200);
+        gpio_disable_pulls(line.gpio);
+        sleep_us(200);
+        if (gpio_get(line.gpio)) {
+            gpio_pull_down(line.gpio);
+            pulled |= 1u << line.gpio;
+        } else {
+            pulled &= ~(1u << line.gpio);
+        }
+    }
+}
+
+void showResistors() {
+    if (!pulled) {
+        printf("33k to ground: found on all six inputs\n");
+        return;
+    }
+    printf("33k to ground: MISSING (or the line is high) on");
+    for (const Line& line : kInputs)
+        if (pulled >> line.gpio & 1) printf(" %s", line.name);
+    printf("\n");
 }
 
 // The inputs once they were the same for 2 µs.
@@ -116,8 +144,10 @@ void portCore() {
             const std::uint32_t in = filteredInputs();
             const std::uint32_t now = time_us_32();
             const std::uint32_t lines = in | static_cast<std::uint32_t>(select.ack()) << kAck;
-            // Every change, and the voltages each millisecond while a line is high.
-            if (tracing && (lines != linesWere || ((in & (1u << kXout | 1u << kBusy | 1u << kDout)) && now - recorded >= 1000))) {
+            // Every change, and the voltages: each millisecond while XOUT is high, else
+            // 20 times a second while another line is.
+            const std::uint32_t pause = in >> kXout & 1 ? 1000 : 50000;
+            if (tracing && (lines != linesWere || (in && now - recorded >= pause))) {
                 recorded = now;
                 const Edge e{now, lines, analog(0), analog(1)};
                 if (!queue_try_add(&edges, &e)) lostEdges = lostEdges + 1;
@@ -249,7 +279,7 @@ void help() {
            "  t      test: which output reaches which input. NOT with a Sharp connected\n"
            "  m      select monitor on / off: for the Sharp\n"
            "  e      with the select monitor: show every edge, on / off\n"
-           "  p      DOUT's internal pull-down on / off. Off ONLY with a resistor from its input to ground\n"
+           "  p      look again for the 33k of each input. With the Sharp unplugged\n"
            "  ?      this help\n");
 }
 
@@ -267,26 +297,12 @@ void command(int c) {
         return;
     }
     if (c == 'p') {
-        if (doutPull) {
-            // With the internal pull-up instead, an external resistor holds the input below
-            // 3 V; without one it goes to 3.3 V, and the pull-down must stay.
-            gpio_pull_up(kDout);
-            sleep_ms(2);
-            const unsigned mv = monitorRuns ? 3300 : millivolts(analog(0));
-            gpio_pull_down(kDout);
-            printf("DOUT against the internal pull-up: %u mV\n", mv);
-            if (mv < 1000 || mv > 3000) {
-                printf("no resistor found (or the select monitor is on): the pull-down stays on\n");
-                return;
-            }
-            gpio_disable_pulls(kDout);
-            doutPull = false;
-        } else {
-            gpio_pull_down(kDout);
-            doutPull = true;
+        if (monitorRuns || driving) {
+            printf("first turn the select monitor off (m) and release the data lines (r)\n");
+            return;
         }
-        printf("DOUT's internal pull-down %s\n", doutPull ? "on" : "off");
-        return;
+        findResistors();
+        return showResistors();
     }
     const bool known = c == 'd' || c == 'a' || c == 'A' || c == 'x' || c == 'X' || c == 'r' || c == 't';
     if (!known) {
@@ -317,6 +333,7 @@ void command(int c) {
 
 int main() {
     setUpPins();
+    findResistors();
     gpio_init(PICO_DEFAULT_LED_PIN);
     gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
     stdio_init_all();
@@ -330,7 +347,10 @@ int main() {
         // Slow blinking: the firmware runs. Fast: the select monitor is on.
         gpio_put(PICO_DEFAULT_LED_PIN, time_us_32() / (monitorRuns ? 100000 : 500000) & 1);
         const bool now = stdio_usb_connected();
-        if (now && !connected) help();
+        if (now && !connected) {
+            help();
+            showResistors();
+        }
         connected = now;
         Edge e;
         while (queue_try_remove(&edges, &e)) print(e);

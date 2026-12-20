@@ -2,7 +2,7 @@
 breadboard.svg and Wiring.md.
 
 A Raspberry Pi Pico H (RP2040) and two SN74AHCT125N. The layout aims at the fewest pieces to plug in: each data line
-uses one Pico pin both ways, the Pico's own pull-downs complete the input dividers, and resistors double as wires.
+uses one Pico pin both ways, and resistors double as wires.
 
 Run:  uv run --no-project hardware/schematic.py      (no dependencies)
 Change the design here, never in the three generated files.
@@ -21,7 +21,7 @@ PORT = {
     4: ("BUSY", "S_BUSY"), 5: ("DOUT", "S_DOUT"), 6: ("XIN", "S_XIN"), 7: ("XOUT", "S_XOUT"),
     8: ("DIN", "S_DIN"), 9: ("ACK", "S_ACK"), 10: ("IO2", "S_IO2"), 11: ("IO1", "S_IO1"),
 }
-# Pico: GPIO -> (header pin, net). A_... is a data line's pin: it drives the buffer, or reads the line through 47k.
+# Pico: GPIO -> (header pin, net). A_... is a data line's pin: it drives the buffer, or reads the line through 22k.
 # GP15 stays free: the USB fix for the RP2040's steppings B0 and B1 (erratum E5) takes it over for a moment.
 GPIO = {
     12: (16, "ACK_OUT"), 13: (17, "XIN_OUT"), 14: (19, "BUSY_IN"), 18: (24, "XOUT_IN"),
@@ -41,7 +41,8 @@ OUTPUTS = ["IO1", "IO2", "DOUT", "DIN", "ACK", "XIN"]
 GATES = [(1, 2, 3), (4, 5, 6), (10, 9, 8), (13, 12, 11)]  # OE, A, Y of a 74x125; 7 GND, 14 VCC
 USE = {"U2": ["ACK", "DIN", "IO2", "IO1"], "U3": [None, "XIN", "DOUT", None]}  # what each gate drives; None: spare
 TITLE = {"U2": "ACK, DIN, IO2, IO1", "U3": "XIN, DOUT; two gates spare"}
-R_IN, R_OUT, PULL_MIN, PULL_MAX = 47e3, 2.2e3, 50e3, 80e3  # the last two: the RP2040's pull-down, from its data sheet
+R_IN, R_OUT, R_DOWN, TOLERANCE = 22e3, 2.2e3, 33e3, .05  # R_IN and R_DOWN: an input's divider; the Pico's own pull-down is off
+HIGH_MIN = 3.8  # V: a PC-1403's DOUT during a select, measured 2026-12-20
 # The resistor set at hand, value -> pieces. check() fails if the design needs anything else.
 RESISTOR_SET = {"1": 15, "10": 15, "47": 30, "100": 15, "150": 15, "220": 15, "330": 15, "470": 15, "1k": 30, "1k5": 15,
                 "2k2": 30, "4k7": 30, "10k": 30, "22k": 15, "33k": 15, "47k": 15, "100k": 30, "220k": 15, "470k": 15, "1M": 15}
@@ -57,12 +58,14 @@ for u, gates in USE.items():
     chips[u] = pins
 for i, n in enumerate(INPUTS, 1):
     if n in DATA:
-        parts[f"R{i}"] = ("47k", f"B_{n}", f"A_{n}", f"{n}, input")
+        parts[f"R{i}"] = ("22k", f"B_{n}", f"A_{n}", f"{n}, input")
     else:
-        parts[f"R{i}"] = ("47k", f"S_{n}", f"{n}_IN", f"{n}, input")
+        parts[f"R{i}"] = ("22k", f"S_{n}", f"{n}_IN", f"{n}, input")
 for i, n in enumerate(OUTPUTS, 7):
     parts[f"R{i}"] = ("2k2", f"B_{n}", f"S_{n}", f"{n}, series")
 parts["R13"] = ("10k", "+3V3", "nOE_DATA", "data lines released until the firmware runs")
+for i, n in enumerate(INPUTS, 14):
+    parts[f"R{i}"] = ("33k", f"A_{n}" if n in DATA else f"{n}_IN", "GND", f"{n}, to ground")
 parts["C1"] = ("100n", "+5V", "GND", "at U3 and the Pico")
 parts = dict(sorted(parts.items(), key=lambda r: (r[0][0] != "R", int(r[0][1:]))))
 
@@ -98,8 +101,9 @@ def check():
     values = [v for r, (v, *_) in parts.items() if r[0] == "R"]
     for v in set(values):
         assert values.count(v) <= RESISTOR_SET.get(v, 0), f"{values.count(v)} x {v}: not in the resistor set"
-    low, high = PULL_MIN / (PULL_MIN + R_IN + R_OUT), PULL_MAX / (PULL_MAX + R_IN)
-    assert 4.0 * low >= 2.0, "the Pico reads high from 2.0 V"
+    less, more = 1 - TOLERANCE, 1 + TOLERANCE
+    low, high = R_DOWN * less / (R_DOWN * less + (R_IN + R_OUT) * more), R_DOWN * more / (R_DOWN * more + R_IN * less)
+    assert HIGH_MIN * low >= 2.0, "the Pico reads high from 2.0 V"
     assert 5.72 * high <= 3.61 and 6.0 * high < 3.8, "Pico input: 3.6 V, absolute maximum 3.8 V"
     return low, high
 
@@ -204,16 +208,18 @@ def draw():
         line((170, y), (198, y)), end(198, y, n)
     text(40, 522, "Pin 2 is Sharp's POSITIVE rail (+6 V).", 13, c="#c00", bold=True)
     text(40, 540, "Never connect it. Ground is pin 3.", 13, c="#c00", bold=True)
-    for title, x0, first in (("Inputs, 47k", 350, 1), ("Outputs to the Sharp, 2k2", 680, 7)):
+    for title, x0, first in (("Inputs, 22k", 350, 1), ("Outputs to the Sharp, 2k2", 680, 7)):
         text(x0, 96, title, 15, bold=True)
         for i in range(6):
             r, y = f"R{first + i}", 134 + i * 50
             label(x0 + 80, y, parts[r][1], True), line((x0 + 80, y), (x0 + 95, y)), res(x0 + 95, y, r)
             line((x0 + 145, y), (x0 + 160, y)), label(x0 + 160, y, parts[r][2])
-    text(350, 446, "The Pico's internal pull-downs, 50k to 80k, are the lower half of each input divider.", 12.5)
-    text(350, 464, "They are on after reset and must stay on. While a data line is sent, its pin is an output.", 12.5)
+    text(350, 446, "Inputs to ground, 33k: the lower half of each divider. The Pico's own pull-downs are off.", 15, bold=True)
+    for i in range(6):
+        r, x = f"R{14 + i}", 365 + i * 118
+        text(x, 472, parts[r][1], 12, "middle", "#168"), line((x, 478), (x, 490)), res(x, 490, r, False), gnd(x, 530)
     text(1030, 96, "U1  Raspberry Pi Pico H (RP2040)", 15, bold=True)
-    rows = [(str(p), f"GP{g}", n) for g, (p, n) in GPIO.items()] + [("36", "3V3(OUT)", "+3V3"), ("40", "VBUS", "+5V"), ("18, 23", "GND", "GND")]
+    rows = [(str(p), f"GP{g}", n) for g, (p, n) in GPIO.items()] + [("36", "3V3(OUT)", "+3V3"), ("40", "VBUS", "+5V"), ("18, 23, 28", "GND", "GND")]
     out.append(f'<rect x="1140" y="108" width="180" height="{len(rows) * 34 + 16}" fill="#eefaee" stroke="#222" stroke-width="2"/>')
     for i, (p, f, n) in enumerate(rows):
         y = 131 + i * 34
@@ -311,7 +317,7 @@ class Breadboard:
             self.leg(f"U1.{p}", (64 - p, "h") if p <= 20 else (23 + p, "c"))
         # Resistors that reach from J1 to where the line goes
         self.part("R1", (34, "i"), (45, "i"))    # BUSY, above U3
-        self.part("R2", (31, "f"), (31, "b"))    # XOUT, to the lower half
+        self.part("R2", (31, "f"), (31, "c"))    # XOUT, to the lower half
         self.part("R7", (19, "b"), (27, "f"))    # IO1
         self.part("R8", (28, "b"), (28, "f"))    # IO2, to the lower half
         self.part("R9", (35, "b"), (33, "f"))    # DOUT
@@ -325,13 +331,20 @@ class Breadboard:
         self.part("R6", (17, "g"), (18, "g"))
         self.part("R13", (59, "a"), (57, "b"))
         self.part("C1", (41, "b"), (46, "a"))
+        # The dividers' lower halves, to the two - rails. They have row a, so that no wire lies under them
+        self.part("R14", (45, "j"), (42, "t-"))  # BUSY
+        self.part("R15", (31, "a"), (31, "b-"))  # XOUT
+        self.part("R16", (20, "a"), (21, "b-"))  # IO1
+        self.part("R17", (17, "a"), (17, "b-"))  # IO2
+        self.part("R18", (36, "a"), (36, "b-"))  # DOUT
+        self.part("R19", (52, "a"), (52, "b-"))  # DIN
         # Signals
-        self.wire("XOUT_IN", (31, "a"), (47, "a"), [31, "B", 47])
+        self.wire("XOUT_IN", (31, "b"), (47, "a"), [31.45, "B", 47])
         self.wire("B_IO2", (28, "a"), (16, "a"), [28, "B", 16])
-        self.wire("A_IO1", (48, "a"), (20, "a"), [48, "B", 20])
-        self.wire("A_IO2", (49, "a"), (17, "a"), [49, "B", 17])
-        self.wire("A_DOUT", (50, "a"), (36, "a"), [50, "B", 36])
-        self.wire("A_DIN", (52, "a"), (18, "j"), [52, "B", 14.5, "T", 18])
+        self.wire("A_IO1", (48, "a"), (20, "b"), [48, "B", 19.55])
+        self.wire("A_IO2", (49, "a"), (17, "b"), [49, "B", 16.55])
+        self.wire("A_DOUT", (50, "a"), (36, "b"), [50, "B", 35.55])
+        self.wire("A_DIN", (52, "b"), (18, "j"), [52.45, "B", 14.5, "T", 18])
         self.wire("ACK_OUT", (48, "j"), (21, "j"), [48, "T", 21])
         self.wire("XIN_OUT", (47, "j"), (37, "g"), [(46.5, 4.5), (42.5, 4.5), (42.5, 7)])
         self.wire("nOE_DATA", (57, "a"), (37, "a"), [57, "B", 37])
@@ -342,6 +355,7 @@ class Breadboard:
         for c in (16, 22, 35, 38, 40, 41):
             self.to_rail("GND", (c, "j"), "t-")
         self.to_rail("GND", (46, "j"), "t-")
+        self.to_rail("GND", (51, "a"), "b-")     # ground for the lower - rail
         for c in (22, 39, 40, 41, 63):
             self.to_rail("+5V", (c, "a"), "b+")
 
@@ -376,7 +390,7 @@ class Breadboard:
         assert got == want, f"breadboard differs from the netlist: {[sorted(x) for x in got ^ want]}"
         for c, r in self.used:
             assert not (c >= 44 and r in "defg"), f"{(c, r)} is under the Pico"
-            assert not (c >= 44 and r in "bi") or (c, r) in ((57, "b"), (45, "i")), f"{(c, r)} is tight beside the Pico"
+            assert not (c >= 44 and r in "bi") or (c, r) in ((57, "b"), (45, "i"), (52, "b")), f"{(c, r)} is tight beside the Pico"
         lying, own = [], {}
         for ref, (c1, r1), (c2, r2) in self.bodies:
             (x1, y1), (x2, y2) = (c1, ROW_Y[r1]), (c2, ROW_Y[r2])
@@ -473,6 +487,7 @@ class Breadboard:
         text(X(1.2), Y(4.2), "J1, pin and column:", 11.5, bold=True)
         for i, p in enumerate(range(11, 2, -1)):
             text(X(1.2), Y(5 + i * .8 + (i > 4) * 1.2), f"{p}  {PORT[p][0]}: {printed(38 - p, 'g')[0]}", 11.5)
+        tags = []
         # Parts
         for ref, h1, h2 in self.bodies:
             (x1, y1), (x2, y2) = at(h1), at(h2)
@@ -488,9 +503,11 @@ class Breadboard:
                 a = math.degrees(math.atan2(y2 - y1, x2 - x1))
                 a = a if -90 <= a < 90 else a - 180 if a >= 90 else a + 180
                 out.append(f'<g transform="translate({mx:.1f} {my:.1f}) rotate({a})"><rect x="-27" y="-8" width="54" height="16" rx="5" '
-                           f'fill="#e8d3a6" stroke="#8d7443"/><text y="3.6" font-size="10" text-anchor="middle" fill="#222">{ref} {v}</text></g>')
+                           f'fill="#e8d3a6" stroke="#8d7443"/>' + ("</g>" if h2[1] == "b-" else
+                           f'<text y="3.6" font-size="10" text-anchor="middle" fill="#222">{ref} {v}</text></g>'))
+                if h2[1] == "b-":  # a wire covers it: its name goes beside it
+                    tags.append((mx - 32, my, f"{ref} {v}", "#222"))
         # Wires
-        tags = []
         for i, (net, h1, h2, route) in enumerate(self.wires):
             (x1, y1), (x2, y2), c = at(h1), at(h2), hue(net)
             if route is None:
@@ -516,7 +533,7 @@ class Breadboard:
                 out.append(f'<text x="{x:.1f}" y="{y + 3.5:.1f}" font-size="10" text-anchor="middle" fill="{c}" font-weight="bold"{extra}>{net}</text>')
         y = H - 91
         for s in ("R3, R4, R5, R6 and R13 stand upright between their two holes. All others lie flat; keep their bare leads clear of each other.",
-                  "Ground: the upper \u2212 rail. 5 V: the lower + rail. The other two stay empty. C1 is 100n.",
+                  "Ground: both \u2212 rails. 5 V: the lower + rail. The upper + rail stays empty. R14 to R19 go to the \u2212 rails. C1 is 100n.",
                   "R1 goes in last. It passes above the wire XIN_OUT, which lies flat on the board.",
                   "Columns and rows are the printed ones: column 1 at the right, with the Pico's pin 1 in C1.",
                   "J1 runs from pin 11 on the left to pin 3 on the right. Pins 1 and 2 have no place here: pin 2, which Sharp calls GND, is +6 V."):
@@ -534,9 +551,9 @@ class Breadboard:
         md = ["", "## On the breadboard", "", "The drawing is [breadboard.svg](breadboard.svg). One board with 63 columns is enough.", "",
               "The names are the ones printed on the board, with the Pico and its USB socket at the right: rows A to J from top to bottom, columns 1 to 63 "
               "from right to left. `C12` is row C, column 12. The rail holes are in line with the columns.", "",
-              "**Ground is the upper \u2212 rail, 5 V the lower + rail.** The other two rails stay empty.", "",
+              "**Ground is both \u2212 rails, 5 V the lower + rail.** The upper + rail stays empty.", "",
               f"To plug in: 3 modules, the cable, {len(self.bodies)} resistors and capacitors, {len(self.wires)} wires, {sum(len(b[1]) == 2 for _, _, b, _ in self.wires)} of them short ones to a rail. "
-              "Plug in the short wires first, flat on the board, then the long ones, then the resistors. R1 comes last: it passes above the wire `XIN_OUT`.", "", "| Part | Where |", "|---|---|"]
+              "Plug in the short wires first, flat on the board, then the resistors R14 to R19, then the long wires, then the other resistors. R1 comes last: it passes above the wire `XIN_OUT`.", "", "| Part | Where |", "|---|---|"]
         for u in CHIP_COL:
             md.append(f"| {u} | pin 1 in {name(legs[u + '.1'])}, pin 14 in {name(legs[u + '.14'])}, notch to the right |")
         md += [f"| U1, Pico H | pin 1 in {name(legs['U1.1'])}, pin 40 in {name(legs['U1.40'])}, USB to the right |",
@@ -556,7 +573,7 @@ def wiring(low, high, board):
           "## Chips, pin by pin", "", "| Pin | Function | " + " | ".join(chips) + " |", "|---|---|" + "---|" * len(chips)]
     for p in range(1, 15):
         md.append(f"| {p} | {chips['U2'][p][0]} | " + " | ".join(f"`{c[p][1]}`" if c[p][1] else "open" for c in chips.values()) + " |")
-    md += ["", "U2 and U3 are SN74AHCT125N. All supplies come from the Pico: 5 V from pin 40, 3.3 V from pin 36, ground from pins 18 and 23.", "",
+    md += ["", "U2 and U3 are SN74AHCT125N. All supplies come from the Pico: 5 V from pin 40, 3.3 V from pin 36, ground from pins 18, 23 and 28.", "",
            "## Resistors and capacitors", "", "| Part | Value | From | To | Use |", "|---|---|---|---|---|"]
     md += [f"| {r} | {v} | `{a}` | `{b}` | {u} |" for r, (v, a, b, u) in parts.items()]
     md += ["", "## Sharp's port", "", "| J1 | Sharp's name | Net |", "|---|---|---|"]
@@ -569,12 +586,12 @@ def wiring(low, high, board):
            "Its serial side goes to GP0 and GP1, crossed: the probe's RX to pin 1, its TX to pin 2, its ground to any ground pin of the Pico."]
     md += board.table()
     md += ["", "## Levels to expect", "", "| Point | Level |", "|---|---|",
-           f"| Pico input, Sharp's line high at 4.0 V | {4 * low:.2f} to {4 * high:.2f} V; the Pico reads high from 2.0 V |",
+           f"| Pico input, Sharp's line high at {HIGH_MIN} V, the lowest measured | {HIGH_MIN * low:.2f} to {HIGH_MIN * high:.2f} V; the Pico reads high from 2.0 V |",
            f"| the same at 5.5 V | {5.5 * low:.2f} to {5.5 * high:.2f} V |",
            f"| the same at 5.72 V, the highest measured so far | {5.72 * low:.2f} to {5.72 * high:.2f} V; 3.6 V is the limit for normal use |",
            f"| the same at 6.0 V | {6 * low:.2f} to {6 * high:.2f} V; 3.8 V is the absolute maximum, so don't connect a Sharp with more than 6.0 V |",
            "| `S_…`, driven high by U2 or U3 | a little under 5 V |", "",
-           "The ranges come from the Pico's pull-downs, which may be anything from 50 to 80 kΩ."]
+           "The ranges come from the resistors' tolerance, 5 %."]
     return "\n".join(md) + "\n"
 
 
