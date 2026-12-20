@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "port.hpp"
+#include "test_disk.hpp"
 
 #define CHECK(x) do { if (!(x)) { std::printf("line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
 
@@ -13,7 +14,7 @@ static std::vector<Event> events;
 
 // With the waits of the PC-1403's ROM.
 struct Sharp {
-    Port port{[](const Event& e) { events.push_back(e); }};
+    Port port{[](const Event& e) { events.push_back(e); }, std::make_unique<TestDisk>()};
     std::uint64_t now = 0;
     c1403::Port11Lines l;
     Sharp() { events.clear(); }

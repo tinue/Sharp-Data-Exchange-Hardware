@@ -198,6 +198,7 @@ COBS( type:1  id:2  body:0…512  crc:2 )  00
   `CLOSE`: a `COPY` with one drive reads its sources after the change.
 - At `SERVE` off the device first commits its open data files, as a real disk change would. If the port just vanished,
   `sde` does the same with the files it holds from `OPEN … FOR OUTPUT`, and discards an unfinished `SAVE`.
+- Before `HELLO` a request gets no answer. A request whose body has the wrong length gets status 19, as an unknown one.
 - The protocol version is one number. It goes up with every incompatible change. `sde` refuses a newer one and offers
   the firmware update for an older one.
 
@@ -399,7 +400,7 @@ Each step ends with a test that must pass before the next.
 | H1 | What level does the Sharp need on ACK, XIN and the data lines? No source gives it; the buffer gives 5.17 V [HW] | a PC-1403 with 5.1 V and a PC-1402 with 5.7 V accept it on ACK, the PC-1403 also on the four data lines [HW]. XIN is still to be tried. If it isn't enough, transistors that switch pin 2 to the line, as in the real CE-140F |
 | H2 | How strong are the Sharp's outputs? On a PC-1403 with 5.1 V at rest DOUT falls to 3.8 V during a select and XOUT to about 4.25 V, whatever the load; this is enough. A PC-1402 with 5.7 V has ample margin | measure DOUT at the Pico on a PC-1360 too, during a select: at least 2.0 V |
 | H3 | A name for the device. It is what the sound settings and `sde config` show | "Sharp Pocket Interface" |
-| H4 | A USB vendor and product ID | a test ID; before others build it, one from [pid.codes](https://pid.codes) |
+| H4 | A USB vendor and product ID | pid.codes' test ID 1209:0001; before others build it, one from [pid.codes](https://pid.codes) |
 | H5 | The connector: 2.5 mm pitch, 11 pins | 2.54 mm pins are off by 0.2 mm at each end if centred. Try |
 | H6 | Does macOS ever choose a newly connected sound card as its default output? | §7.2 keeps its sounds from the Sharp except during `CLOAD` |
 | H7 | The licence | GPL 3, as Sharp-Data-Exchange |

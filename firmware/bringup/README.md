@@ -58,6 +58,6 @@ pull-down only where it finds one. Unplug the Sharp for this.
 ## The logic's own test
 
 ```
-c++ -std=c++20 -Wall -Wextra -Ifirmware/port11 firmware/bringup/port_test.cpp firmware/port11/Port11/*.cpp -o firmware/bringup/build/port_test
+c++ -std=c++20 -Wall -Wextra -Ifirmware/port11 -Ifirmware/common firmware/bringup/port_test.cpp firmware/port11/Port11/*.cpp -o firmware/bringup/build/port_test
 firmware/bringup/build/port_test
 ```

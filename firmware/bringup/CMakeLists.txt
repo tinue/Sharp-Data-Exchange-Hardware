@@ -12,7 +12,7 @@ pico_sdk_init()
 set(PORT11_DIR "${CMAKE_CURRENT_LIST_DIR}/../port11" CACHE PATH "Folder that holds Port11/")
 add_executable(bringup main.cpp ${PORT11_DIR}/Port11/Ce126pWire.cpp ${PORT11_DIR}/Port11/Ce140fWire.cpp
     ${PORT11_DIR}/Port11/Ce140fDrive.cpp)
-target_include_directories(bringup PRIVATE ${PORT11_DIR})
+target_include_directories(bringup PRIVATE ../common ${PORT11_DIR})
 target_compile_options(bringup PRIVATE -Wall -Wextra)
 # From RAM: code that comes from the flash for the first time delays ACK, by 71 us as measured.
 pico_set_binary_type(bringup copy_to_ram)

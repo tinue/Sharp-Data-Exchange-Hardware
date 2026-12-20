@@ -4,12 +4,11 @@
 
 #include "Port11/Ce126pWire.hpp"
 #include "Port11/Ce140fDrive.hpp"
-#include "test_disk.hpp"
 
-// The shared port code (../port11) as the test firmware runs it: the printer
-// and the disk drive, with a test disk, on one port, on a microsecond clock. It also watches each
+// The shared port code (../port11) as the firmwares run it: the printer and
+// the disk drive on one port, on a microsecond clock. It also watches each
 // select, to say what went wrong: the devices only see that none was completed.
-// port_test.cpp runs it on the computer.
+// bringup/port_test.cpp runs it on the computer.
 
 struct SelectResult {
     bool complete = false;      // eight bits, then XOUT low
@@ -31,7 +30,10 @@ public:
     static constexpr std::uint32_t kClock = 1'000'000;
     static constexpr std::uint32_t kStartUs = 1000;   // XOUT high this long: a select, not a tone
 
-    explicit Port(void (*send)(const Event&)) : send_(send) { drive_.insert(std::make_unique<TestDisk>()); }
+    // Without a disk the drive answers every command with "no disk".
+    explicit Port(void (*send)(const Event&), std::unique_ptr<c1403::Ce140fVolume> disk = {}) : send_(send) {
+        drive_.insert(std::move(disk));
+    }
 
     void step(std::uint64_t now, const c1403::Port11Lines& lines) {
         watch(now, lines);
@@ -47,6 +49,8 @@ public:
     // A nibble is to be on the data lines, before ACK rises. Else they are released.
     bool sending() const { return sending_; }
     std::uint8_t nibble() const { return disk_.data(); }
+    // ACK stays high after a printer byte until then: the Sharp waits.
+    void holdPrinter(std::uint64_t until) { printer_.busyUntil(until); }
 
 private:
     void watch(std::uint64_t now, const c1403::Port11Lines& lines) {
@@ -92,7 +96,7 @@ private:
     void (*send_)(const Event&);
     c1403::Ce126pWire printer_{*this, kClock, kStartUs};
     c1403::Ce140fDrive drive_{[this](const std::string&, std::uint8_t status) { send_({Event::Kind::DiskError, status}); },
-                              "Test disk", kClock, kStartUs};
+                              "Drive", kClock, kStartUs};
     c1403::Ce140fWire& disk_ = drive_.wire();
     c1403::Port11Lines lines_;
     SelectResult select_;

@@ -8,20 +8,14 @@
 #include <initializer_list>
 
 #include "hardware/adc.h"
-#include "hardware/gpio.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 #include "pico/util/queue.h"
 
-#include "port.hpp"
+#include "board.hpp"
+#include "test_disk.hpp"
 
 namespace {
-
-// Specification §4.1
-constexpr uint kAck = 12, kXin = 13, kBusy = 14, kXout = 18, kNibble = 19, kRelease = 28;
-constexpr uint kDout = kNibble + 2;
-constexpr std::uint32_t kNibbleMask = 0xFu << kNibble;
-constexpr std::uint32_t kInputMask = kNibbleMask | 1u << kBusy | 1u << kXout;
 
 struct Line {
     uint gpio;
@@ -50,16 +44,12 @@ bool driving = false;
 std::uint32_t pulled = kInputMask; // inputs whose internal pull-down is on
 
 void release() {
-    gpio_put(kRelease, true);
-    gpio_set_dir_in_masked(kNibbleMask);
+    releaseNibble();
     driving = false;
-    busy_wait_us(5);
 }
 
 void drive(unsigned nibble) {
-    gpio_put_masked(kNibbleMask, nibble << kNibble);
-    gpio_set_dir_out_masked(kNibbleMask);
-    gpio_put(kRelease, false);
+    driveNibble(nibble);
     driving = true;
 }
 
@@ -76,21 +66,8 @@ void setUpPins() {
     adc_init();
     adc_gpio_init(26);
     adc_gpio_init(27);
-    // The level comes before the direction, so that nothing is driven for a moment.
-    gpio_init(kRelease);
-    gpio_put(kRelease, true);
-    gpio_set_dir(kRelease, GPIO_OUT);
-    for (const uint pin : {kAck, kXin}) {
-        gpio_init(pin);
-        gpio_put(pin, false);
-        gpio_set_dir(pin, GPIO_OUT);
-    }
-    for (const Line& line : kInputs) {
-        gpio_init(line.gpio);
-        // On until findResistors() has found the one that replaces it.
-        gpio_pull_down(line.gpio);
-        gpio_set_input_hysteresis_enabled(line.gpio, true);
-    }
+    // On until findResistors() has found the one that replaces it.
+    setUpPortPins(true);
 }
 
 // The internal pull-downs must be off (§3), but only where the 33k to ground is
@@ -121,20 +98,6 @@ void showResistors() {
     printf("\n");
 }
 
-// The inputs once they were the same for 2 µs.
-std::uint32_t filteredInputs() {
-    std::uint32_t seen = gpio_get_all() & kInputMask;
-    std::uint32_t since = time_us_32();
-    while (time_us_32() - since <= 2) {
-        const std::uint32_t now = gpio_get_all() & kInputMask;
-        if (now != seen) {
-            seen = now;
-            since = time_us_32();
-        }
-    }
-    return seen;
-}
-
 void send(const Event& e) {
     if (!queue_try_add(&events, &e)) lostEvents = lostEvents + 1;
 }
@@ -144,9 +107,9 @@ void portCore() {
     for (;;) {
         while (!monitorWanted) tight_loop_contents();
         monitorRuns = true;
-        Port port(send);
+        Port port(send, std::make_unique<TestDisk>());
+        PortPins pins;
         bool ack = false;
-        int driven = -1; // the nibble on the data lines, or none
         std::uint32_t linesWere = 0, recorded = 0;
         while (monitorWanted) {
             const std::uint32_t in = filteredInputs();
@@ -161,19 +124,8 @@ void portCore() {
                 if (!queue_try_add(&edges, &e)) lostEdges = lostEdges + 1;
             }
             linesWere = lines;
-            // The GPIOs of the data lines are in the order of c1403::kIo1 to kDin.
-            port.step(time_us_64(), {(in >> kBusy & 1) != 0, (in >> kXout & 1) != 0,
-                                     static_cast<std::uint8_t>(in >> kNibble & 0xF)});
-            // The nibble is on the lines before ACK rises, and stays until ACK is low.
-            const int nibble = port.sending() ? port.nibble() : -1;
-            if (nibble >= 0 && nibble != driven) {
-                drive(static_cast<unsigned>(nibble));
-                busy_wait_us(2);
-            }
+            pins.step(port, in);
             ack = port.ack();
-            gpio_put(kAck, ack);
-            if (nibble < 0 && driven >= 0) release();
-            driven = nibble;
             if (const std::uint32_t took = time_us_32() - now; took > slowest) slowest = took;
         }
         gpio_put(kAck, false);
