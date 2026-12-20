@@ -1,6 +1,7 @@
-// The interface's firmware (Specification): so far the printer, to sde over USB.
-// Core 1 runs the port to the Sharp and nothing else. Core 0 runs USB. Between
-// them are only the events, and one flag that lets the Sharp wait.
+// The interface's firmware (Specification): the printer and the disk drive, to
+// sde over USB. Core 1 runs the port to the Sharp and nothing else. Core 0 runs
+// USB and the drive's commands, which wait for sde's answers. Between them are
+// what the port tells, the drive's answers, and one flag that lets the Sharp wait.
 // The log goes to the UART on GP0 (the debug probe shows it).
 
 #include <algorithm>
@@ -14,41 +15,95 @@
 #include "tusb.h"
 
 #include "board.hpp"
+#include "drive.hpp"
 #include "interface.hpp"
 
 namespace {
 
-queue_t events;
-volatile std::uint32_t lostEvents = 0;
+// From the port: an event, or what the drive's wire has for the drive.
+struct Told {
+    enum class Kind : std::uint8_t { Event, Selected, Received, Drained } kind;
+    std::uint8_t value;
+    std::uint32_t turn;   // Port::turn() then
+    Event event;
+};
+// To the port: bytes for the Sharp, unless it has begun something new since.
+struct Bytes {
+    std::uint32_t turn;
+    std::uint8_t size;
+    std::uint8_t bytes[27];
+};
+constexpr unsigned kToldSize = 512;
+queue_t told, answers;
+volatile std::uint32_t lost = 0;
+volatile std::uint32_t turnNow = 0;
 volatile bool printerFull = false;
 
-void send(const Event& e) {
-    if (!queue_try_add(&events, &e)) lostEvents = lostEvents + 1;
+void tell(const Told& t) {
+    if (!queue_try_add(&told, &t)) lost = lost + 1;
 }
 
+struct WireEnd final : c1403::Ce140fWire::Link {
+    Port port{[](const Event& e) { tell({Told::Kind::Event, 0, 0, e}); }, *this};
+    void selected(std::uint8_t code) override { tell({Told::Kind::Selected, code, port.turn(), {}}); }
+    void received(std::uint8_t byte) override { tell({Told::Kind::Received, byte, port.turn(), {}}); }
+    void drained() override { tell({Told::Kind::Drained, 0, port.turn(), {}}); }
+};
+
 void portCore() {
-    static Port port(send);   // without a disk: the drive answers "no disk"
+    static WireEnd end;
+    Port& port = end.port;
     PortPins pins;
     for (;;) {
-        if (printerFull) port.holdPrinter(time_us_64() + 10'000);
+        // Also while core 0 waits for sde: what is printed then stays in the queue.
+        if (printerFull || queue_get_level_unsafe(&told) > kToldSize / 2) port.holdPrinter(time_us_64() + 10'000);
+        if (Bytes b; queue_try_remove(&answers, &b) && b.turn == port.turn()) port.answer({b.bytes, b.bytes + b.size});
         pins.step(port, filteredInputs());
+        turnNow = port.turn();
     }
 }
 
 struct Serial final : Interface::Out {
+    Interface* interface = nullptr;
+    // The turn of the Sharp's command under way, which a later turn ends.
+    bool forSharp = false;
+    std::uint32_t turn = 0;
+
     std::size_t room() override { return tud_cdc_write_available(); }
     void write(const std::uint8_t* data, std::size_t size) override {
         tud_cdc_write(data, static_cast<std::uint32_t>(size));
         tud_cdc_write_flush();
     }
+    std::uint64_t now() override { return time_us_64(); }
+    bool wait() override {
+        run();
+        return !forSharp || static_cast<std::int32_t>(turnNow - turn) <= 0;
+    }
+    // USB, once.
+    void run() {
+        tud_task();
+        interface->connected(tud_cdc_connected());
+        while (interface->ready() && tud_cdc_available()) interface->received(static_cast<std::uint8_t>(tud_cdc_read_char()));
+        printerFull = interface->full();
+        interface->poll(time_us_64());
+    }
 };
+
+// What the drive has for the Sharp goes to the port in parts.
+void answerSharp(std::uint32_t turn, const std::vector<std::uint8_t>& bytes) {
+    for (std::size_t at = 0; at < bytes.size();) {
+        Bytes b{turn, static_cast<std::uint8_t>(std::min(sizeof b.bytes, bytes.size() - at)), {}};
+        std::copy_n(bytes.begin() + static_cast<std::ptrdiff_t>(at), b.size, b.bytes);
+        queue_add_blocking(&answers, &b);
+        at += b.size;
+    }
+}
 
 void log(const Event& e) {
     if (e.kind == Event::Kind::Select && !e.select.complete)
         printf("select aborted after %u bits, %lu us\n", e.select.bits, static_cast<unsigned long>(e.select.micros));
     else if (e.kind == Event::Kind::Select) printf("select %02X\n", e.select.code);
     else if (e.kind == Event::Kind::LostBits) printf("printer byte lost after %u bits\n", e.value);
-    else if (e.kind == Event::Kind::DiskError) printf("disk: %s\n", c1403::Ce140fDrive::meaning(e.value));
 }
 
 std::array<std::uint8_t, 8> serialNumber() {
@@ -71,14 +126,24 @@ std::array<std::uint8_t, 8> serialNumber() {
 
 } // namespace
 
+// Instead of the library's own, which brings 40 KB of code to print a type's name.
+namespace __gnu_cxx {
+void __verbose_terminate_handler() { panic("terminated"); }
+}
+
 int main() {
     setUpPortPins(false);
     stdio_uart_init();
     gpio_init(PICO_DEFAULT_LED_PIN);
     gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
-    queue_init(&events, sizeof(Event), 1024);
+    queue_init(&told, sizeof(Told), kToldSize);
+    queue_init(&answers, sizeof(Bytes), 64);
     static Serial serial;
     static Interface interface(serial, serialNumber());
+    serial.interface = &interface;
+    static Drive drive(
+        interface, [](const std::vector<std::uint8_t>& bytes) { answerSharp(serial.turn, bytes); },
+        [](const std::string& line, std::uint8_t) { printf("%s\n", line.c_str()); });
     tusb_init();
     static std::uint32_t stack[2048];
     multicore_launch_core1_with_stack(portCore, stack, sizeof stack);
@@ -86,22 +151,25 @@ int main() {
     printf("interface firmware %u.%u.%u\n", Interface::kFirmware[0], Interface::kFirmware[1], Interface::kFirmware[2]);
     std::uint32_t lostShown = 0;
     for (;;) {
-        tud_task();
-        interface.connected(tud_cdc_connected());
-        while (interface.ready() && tud_cdc_available()) interface.received(static_cast<std::uint8_t>(tud_cdc_read_char()));
-        Event e;
-        while (queue_try_remove(&events, &e)) {
-            if (e.kind == Event::Kind::PrinterByte) interface.printed(e.value, time_us_64());
-            else log(e);
+        serial.run();
+        drive.doOrders();
+        for (Told t; queue_try_remove(&told, &t);) {
+            serial.turn = t.turn;
+            // Select 45, power-off: the files are closed whatever the Sharp does next.
+            serial.forSharp = t.kind != Told::Kind::Selected;
+            if (t.kind == Told::Kind::Selected) drive.link().selected(t.value);
+            else if (t.kind == Told::Kind::Received) drive.link().received(t.value);
+            else if (t.kind == Told::Kind::Drained) drive.link().drained();
+            else if (t.event.kind == Event::Kind::PrinterByte) interface.printed(t.event.value, time_us_64());
+            else log(t.event);
+            serial.forSharp = false;
         }
-        printerFull = interface.full();
-        interface.poll(time_us_64());
-        if (lostShown != lostEvents) {
-            lostShown = lostEvents;
+        if (lostShown != lost) {
+            lostShown = lost;
             printf("%lu events lost\n", static_cast<unsigned long>(lostShown));
         }
-        // On: a program listens. A short blink every two seconds: the firmware runs.
-        gpio_put(PICO_DEFAULT_LED_PIN, interface.listening() || time_us_32() % 2'000'000 < 50'000);
+        // On: a program listens or serves a disk. A short blink every two seconds: the firmware runs.
+        gpio_put(PICO_DEFAULT_LED_PIN, interface.listening() || drive.hasDisk() || time_us_32() % 2'000'000 < 50'000);
         if (interface.updateWanted()) startUpdate();
     }
 }

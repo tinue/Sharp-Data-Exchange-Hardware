@@ -11,13 +11,15 @@
 #define CHECK(x) do { if (!(x)) { std::printf("line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
 
 static std::vector<Event> events;
+static std::vector<PortWithDisk::Shown> shown;
 
 // With the waits of the PC-1403's ROM.
 struct Sharp {
-    Port port{[](const Event& e) { events.push_back(e); }, std::make_unique<TestDisk>()};
+    PortWithDisk all{[](const Event& e) { events.push_back(e); }, [](const PortWithDisk::Shown& s) { shown.push_back(s); }};
+    Port& port = all.port;
     std::uint64_t now = 0;
     c1403::Port11Lines l;
-    Sharp() { events.clear(); }
+    Sharp() { events.clear(), shown.clear(); }
 
     void run(std::uint32_t us) { for (; us; --us, ++now) port.step(now, l); }
     void dout(bool on) { l.data = on ? c1403::kDout : 0; }
@@ -180,7 +182,10 @@ int main() {
         CHECK(s.frame({0x06}) == 0 && text(s.rest(15)).substr(0, 14) == "X:DATA    .TXT");
         CHECK(s.frame({0x06}) == 0 && text(s.rest(15)).substr(0, 14) == "X:HELLO   .BAS");
         CHECK(s.frame({0x06}) == 0x10);
-        CHECK(events[events.size() - 2].kind == Event::Kind::DiskError && events.back().kind == Event::Kind::DiskAnswer);
+        using Kind = PortWithDisk::Shown::Kind;
+        const std::size_t n = shown.size();   // 06, its sum, the error, the status
+        CHECK(shown[n - 4].kind == Kind::FromSharp && shown[n - 3].kind == Kind::FromSharp);
+        CHECK(shown[n - 2].kind == Kind::Error && shown[n - 1].kind == Kind::ToSharp && shown[n - 1].value == 0x10);
     }
     {   // SAVE of every byte value, in two blocks, then LOAD M's way to read it back.
         Sharp s;

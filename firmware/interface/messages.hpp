@@ -18,10 +18,23 @@ enum Type : std::uint8_t {
     kServe = 0x02,
     kListen = 0x03,
     kUpdate = 0x04,
+    kDrives = 0x05,
+    // To the program: its files.
+    kList = 0x20,
+    kOpen = 0x21,
+    kRead = 0x22,
+    kCreate = 0x23,
+    kWrite = 0x24,
+    kCommit = 0x25,
+    kClose = 0x26,
+    kDelete = 0x27,
+    kRename = 0x28,
+    kProtect = 0x29,
+    kFree = 0x2A,
     kPrint = 0x40,
     kReply = 0x80,   // added to the request's type
 };
-constexpr std::uint8_t kOk = 0x00, kUnknown = 0x19;
+constexpr std::uint8_t kOk = 0x00, kNoDisk = 0x15, kUnknown = 0x19, kRefused = 0x1A, kFailed = 0x1D;
 
 inline std::uint16_t crc16(const std::uint8_t* data, std::size_t size) {   // CCITT-FALSE
     std::uint16_t crc = 0xFFFF;

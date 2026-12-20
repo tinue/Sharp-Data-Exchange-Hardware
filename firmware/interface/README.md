@@ -1,7 +1,8 @@
 # The interface's firmware
 
-To the Sharp it is a CE-126P printer. `sde printer` (Sharp-Data-Exchange) shows on the computer what the Sharp prints.
-The disk drive answers "no disk" until the connection to `sde`'s files is built; the cassette is still to come.
+To the Sharp it is a CE-126P printer and a CE-140F disk drive. `sde printer` (Sharp-Data-Exchange) shows on the computer
+what the Sharp prints; `sde drive`, `sde put` and `sde get` give it a disk. Without one the drive answers "no disk". The
+cassette is still to come.
 
 ```
 cmake -S firmware/interface -B firmware/interface/build -G Ninja
@@ -19,6 +20,7 @@ The LED blinks once every two seconds, and stays on while a program listens. The
 |---|---|
 | `messages.hpp` | the frames of Specification §6.1 |
 | `interface.hpp` | requests, answers and the printer's buffer, without any hardware |
+| `drive.hpp`, `usb_volume.hpp` | the drive, and its disk: each access is a request to `sde` (§6.4) |
 | `main.cpp`, `usb_descriptors.cpp` | the two cores, and what the device tells the computer about itself |
 
 ## The tests without hardware
@@ -27,6 +29,7 @@ The LED blinks once every two seconds, and stays on while a program listens. The
 `crates/sharpdx-io/tests/fixtures/interface-frames.txt`).
 
 ```
-c++ -std=c++20 -Wall -Wextra firmware/interface/interface_test.cpp -o firmware/interface/build/interface_test
+c++ -std=c++20 -Wall -Wextra -Ifirmware/port11 firmware/interface/interface_test.cpp \
+    firmware/port11/Port11/*.cpp -o firmware/interface/build/interface_test
 firmware/interface/build/interface_test protocol/frames.txt
 ```

@@ -32,6 +32,12 @@ struct Edge {
     std::uint16_t dout, xout; // ADC counts
 };
 
+// What the port tells core 0: an event, or a byte or an error of the drive.
+struct Told {
+    bool disk;
+    Event event;
+    PortWithDisk::Shown shown;
+};
 queue_t events;
 queue_t edges;
 volatile bool tracing = false;
@@ -98,16 +104,19 @@ void showResistors() {
     printf("\n");
 }
 
-void send(const Event& e) {
-    if (!queue_try_add(&events, &e)) lostEvents = lostEvents + 1;
+void tell(const Told& t) {
+    if (!queue_try_add(&events, &t)) lostEvents = lostEvents + 1;
 }
+void send(const Event& e) { tell({false, e, {}}); }
+void show(const PortWithDisk::Shown& s) { tell({true, {}, s}); }
 
 // Core 1: nothing but the port, so USB can't delay it.
 void portCore() {
     for (;;) {
         while (!monitorWanted) tight_loop_contents();
         monitorRuns = true;
-        Port port(send, std::make_unique<TestDisk>());
+        PortWithDisk all(send, show);
+        Port& port = all.port;
         PortPins pins;
         bool ack = false;
         std::uint32_t linesWere = 0, recorded = 0;
@@ -191,8 +200,8 @@ void print(std::uint8_t byte) {
 }
 
 // The bytes of a disk frame, a new line whenever the direction changes.
-void printDisk(const Event& e, bool newLine) {
-    if (newLine) printf(e.kind == Event::Kind::DiskByte ? "disk, from the Sharp:" : "disk, to the Sharp:  ");
+void printDisk(const PortWithDisk::Shown& e, bool newLine) {
+    if (newLine) printf(e.kind == PortWithDisk::Shown::Kind::FromSharp ? "disk, from the Sharp:" : "disk, to the Sharp:  ");
     printf(" %02X", e.value);
 }
 
@@ -338,14 +347,14 @@ int main() {
     gpio_init(PICO_DEFAULT_LED_PIN);
     gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
     stdio_init_all();
-    queue_init(&events, sizeof(Event), 1024);
+    queue_init(&events, sizeof(Told), 1024);
     queue_init(&edges, sizeof(Edge), 2048);
     // The default of 2 KB is little for the drive's commands.
     static std::uint32_t stack[2048];
     multicore_launch_core1_with_stack(portCore, stack, sizeof stack);
 
     bool connected = false, inDisk = false;
-    Event::Kind before = Event::Kind::Select;
+    PortWithDisk::Shown::Kind before = PortWithDisk::Shown::Kind::Error;
     std::uint32_t lostShown = 0, lostEdgesShown = 0;
     for (;;) {
         // Slow blinking: the firmware runs. Fast: the select monitor is on.
@@ -362,19 +371,20 @@ int main() {
             lostEdgesShown = lostEdges;
             printf("%lu edges not shown\n", static_cast<unsigned long>(lostEdgesShown));
         }
-        Event event;
-        while (queue_try_remove(&events, &event)) {
-            const bool disk = event.kind == Event::Kind::DiskByte || event.kind == Event::Kind::DiskAnswer;
-            const bool newLine = event.kind != before;
+        Told told;
+        while (queue_try_remove(&events, &told)) {
+            const Event& event = told.event;
+            const bool error = told.disk && told.shown.kind == PortWithDisk::Shown::Kind::Error;
+            const bool disk = told.disk && !error;
+            const bool newLine = !disk || !inDisk || told.shown.kind != before;
             if (inDisk && newLine) printf("\n");
-            if (disk) printDisk(event, newLine);
-            else if (event.kind == Event::Kind::DiskError)
-                printf("disk error %02X: %s\n", event.value, c1403::Ce140fDrive::meaning(event.value));
+            if (disk) printDisk(told.shown, newLine);
+            else if (error) printf("disk error %02X: %s\n", told.shown.value, c1403::Ce140fDrive::meaning(told.shown.value));
             else if (event.kind == Event::Kind::Select) print(event.select);
             else if (event.kind == Event::Kind::PrinterByte) print(event.value);
             else printf("printer byte LOST after %u bits: a new select began\n", event.value);
             inDisk = disk;
-            before = event.kind;
+            before = told.shown.kind;
         }
         if (lostShown != lostEvents) {
             lostShown = lostEvents;

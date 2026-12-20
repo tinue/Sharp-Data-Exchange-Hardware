@@ -21,6 +21,8 @@
 // BUSY high, the next nibble at BUSY low; the lines released after a byte.
 // The first byte after the computer's own waits 1 ms, so the
 // computer sees ACK low before it rises again.
+// A computer that stops in the middle of a byte (3 s), or takes none that is
+// on the lines (12 s), is gone: ACK low, the lines released.
 // A rise of XOUT always starts a new select: a frame the computer left (BRK,
 // a time-out, a bad sum) ends there. Everything runs on the board's clock.
 
@@ -38,6 +40,10 @@ public:
         virtual void selected(std::uint8_t code) = 0;
         // A byte from the computer.
         virtual void received(std::uint8_t byte) = 0;
+        // The computer has taken all that was queued: the place to send() the
+        // next part of a long answer. It may also come later; the computer
+        // waits about 10 s.
+        virtual void drained() {}
 
     protected:
         ~Link() = default;
@@ -45,7 +51,8 @@ public:
 
     // `startTicks`: see Port11Select.
     explicit Ce140fWire(Link& link, std::uint32_t ticksPerSecond = kBoardClock, std::uint64_t startTicks = 0)
-        : link_(link), answerTicks_(ticksPerSecond / 125), leadInTicks_(ticksPerSecond / 1000), select_(true, startTicks) {}
+        : link_(link), answerTicks_(ticksPerSecond / 125), leadInTicks_(ticksPerSecond / 1000),
+          second_(ticksPerSecond), select_(true, startTicks) {}
 
     // Queues bytes for the computer; sent when it reads.
     void send(const std::vector<std::uint8_t>& bytes);
@@ -54,6 +61,9 @@ public:
     bool ack() const override { return ack_ || select_.ack(); }
     std::uint64_t now() const { return now_; }   // the board's clock at the last line change
     std::uint8_t data() const override { return data_; }
+    // data() is on the lines (a nibble 0 too). Else a device whose outputs are
+    // real ones must release them: the computer drives the same lines.
+    bool sending() const { return presented_; }
 
 private:
     // Back to waiting for a select, nothing queued.
@@ -73,11 +83,13 @@ private:
     Link& link_;
     std::uint64_t answerTicks_;   // 8 ms
     std::uint64_t leadInTicks_;   // 1 ms
+    std::uint64_t second_;
     State state_ = State::Idle;
     Port11Lines lines_;
     bool ack_ = false;
     std::uint8_t data_ = 0;
     std::uint64_t now_ = 0;
+    std::uint64_t moved_ = 0;     // the last change by either side
     // Select.
     Port11Select select_;
     std::uint8_t code_ = 0;

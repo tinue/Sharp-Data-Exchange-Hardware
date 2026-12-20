@@ -14,10 +14,13 @@ add_executable(interface main.cpp usb_descriptors.cpp ${PORT11_DIR}/Port11/Ce126
     ${PORT11_DIR}/Port11/Ce140fWire.cpp ${PORT11_DIR}/Port11/Ce140fDrive.cpp)
 target_include_directories(interface PRIVATE . ../common ${PORT11_DIR})
 set_source_files_properties(main.cpp usb_descriptors.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
+# The drive's commands are not in a hurry, and their code is in RAM.
+set_source_files_properties(${PORT11_DIR}/Port11/Ce140fDrive.cpp PROPERTIES COMPILE_OPTIONS "-Os")
 # From RAM: code that comes from the flash for the first time delays ACK.
 pico_set_binary_type(interface copy_to_ram)
 # Specification §8.3, E5: takes over GP15 for a moment.
-target_compile_definitions(interface PRIVATE PICO_RP2040_USB_DEVICE_ENUMERATION_FIX=1)
+target_compile_definitions(interface PRIVATE PICO_RP2040_USB_DEVICE_ENUMERATION_FIX=1
+    PICO_STACK_SIZE=0x1000)   # core 0: the drive's commands, and USB inside them
 target_link_libraries(interface pico_stdlib pico_multicore pico_util pico_unique_id pico_bootrom tinyusb_device)
 pico_enable_stdio_usb(interface 0)
 pico_enable_stdio_uart(interface 1)

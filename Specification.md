@@ -36,13 +36,14 @@ This document doesn't repeat them. Where it differs from one of them without say
 | Select, handshakes, time-outs, BRK | yes | – |
 | Disk commands, sums, `INPUT#` items, the closing 1A | yes | – |
 | Names, files, replacing, the folder | – | yes |
-| Converting: tokenizing, text and its line ends, `.asm`, or not at all | never | yes, all of it by `libsharpdx` |
+| Converting: tokenizing, text and its line ends, `.asm` | never | for `put` and `get` (§6.4), all of it by `libsharpdx` |
 | Printer codes to text and paper | – | yes |
 | Tape: pulses to samples and back | yes | – |
 | Tape: files to sound and back | – | yes |
 
-Two rules follow from this:
+Three rules follow from this:
 
+- **Firmware and `sde` together are the disk drive.** The firmware has the port and the commands, `sde` the disk.
 - **The firmware never looks inside a file.** It doesn't know whether `sde` converted it. It handles only what a real
   CE-140F does with the bytes (CE-140F spec, §5).
 - **The drive logic asks a file store, not USB.** In v1 the store is `sde`. In v2 an SD card is a second store with
@@ -157,7 +158,7 @@ CE-140F spec, §4 and §5, complete, with these points:
 |---|---|
 | The drive | always answers while the interface has power. Without a store, commands get 15, "no disk", at once |
 | Number of drives | one or two, as `sde` says with `DRIVES` (§6.3); one until then |
-| X:, and Y: with two drives | what `sde` serves there: a folder or a floppy image. The firmware doesn't know which. A drive with nothing in it gives 15 |
+| X:, and Y: with two drives | what `sde` serves there: a host drive, a floppy image or the temporary disk of a `put` or `get`. The firmware doesn't know which. A drive with nothing in it gives 15 |
 | Y: with one drive | there is no Y:, as with a real CE-140F. Y: means the disk in X:, and a `COPY` between the two letters asks for the other disk (below) |
 | `INIT` | 1A, refused |
 | `OPEN … FOR INPUT` | the file as it was at `OPEN`. Later changes on the computer don't show |
@@ -198,6 +199,10 @@ COBS( type:1  id:2  body:0…512  crc:2 )  00
   `CLOSE`: a `COPY` with one drive reads its sources after the change.
 - At `SERVE` off the device first commits its open data files, as a real disk change would. If the port just vanished,
   `sde` does the same with the files it holds from `OPEN … FOR OUTPUT`, and discards an unfinished `SAVE`.
+- The replies to `SERVE` and `DRIVES` come once the Sharp's command under way is finished and, at `SERVE` off, the open
+  files are written. The device sends those requests first, so the program goes on answering while it waits.
+- `LISTEN` can be repeated and is answered at once. The program sends it after 3 s of silence: without an answer the device
+  has started afresh, as after the computer's sleep, and the program begins again with `HELLO`.
 - Before `HELLO` a request gets no answer. A request whose body has the wrong length gets status 19, as an unknown one.
 - The protocol version is one number. It goes up with every incompatible change. `sde` refuses a newer one and offers
   the firmware update for an older one.
@@ -216,31 +221,37 @@ COBS( type:1  id:2  body:0…512  crc:2 )  00
 
 A *name* is 11 bytes, 8 + 3, space-padded, in the Sharp's codes. *attr* bit 0 is P, protected.
 
+The device chooses the *handle*, 2 bytes, with `OPEN` and `CREATE`; it belongs to the connection.
+
 | Type | Name | Body | Reply after the status |
 |---|---|---|---|
-| 20 | `LIST` | drive:1, first:1 | total:1, then as many entries as fit: name:11, attr:1. first = 0 takes a new list |
-| 21 | `OPEN` | drive:1, name:11 | handle:1, size:4, attr:1 |
-| 22 | `READ` | handle:1, offset:4, length:2 | the bytes; fewer only at the end. length is at most 511, so that the reply fits a frame |
-| 23 | `CREATE` | drive:1, name:11, flags:1 | handle:1, size:4 |
-| 24 | `WRITE` | handle:1, offset:4, bytes | –; at most 507 bytes fit |
-| 25 | `COMMIT` | handle:1 | –; the file is now in place under its name |
-| 26 | `CLOSE` | handle:1 | –; a file from `CREATE` is discarded |
+| 20 | `LIST` | drive:1, first:2 | total:2, then as many entries as fit: name:11, attr:1, sorted by name. first = 0 takes a new list |
+| 21 | `OPEN` | handle:2, drive:1, name:11 | size:4, attr:1 |
+| 22 | `READ` | handle:2, offset:4, length:2 | the bytes. length is at most 511, so that the reply fits a frame |
+| 23 | `CREATE` | handle:2, drive:1, name:11, data:1, keep:4 | – |
+| 24 | `WRITE` | handle:2, offset:4, bytes | –; at most 506 bytes fit |
+| 25 | `COMMIT` | handle:2 | –; the file is now in place under its name |
+| 26 | `CLOSE` | handle:2 | –, and the device doesn't wait for it; a file that isn't committed is discarded |
 | 27 | `DELETE` | drive:1, name:11 | – |
 | 28 | `RENAME` | drive:1, old:11, new:11 | – |
 | 29 | `PROTECT` | drive:1, name:11, on:1 | – |
 | 2A | `FREE` | drive:1 | bytes:4 |
 
-`CREATE` flags: bit 0, start with the old content (`APPEND`; 10 if there is none). Bit 1, it is a data file from
-`OPEN`, not a `SAVE`; §6.2 needs this.
+`CREATE`: data = 1 is a data file from `OPEN`, 0 a `SAVE` or `COPY`; §6.2 needs this. keep is how many bytes of the old
+content the new file starts with (`APPEND`), and `WRITE` goes on from there.
 
-The program's side:
+`CLOSE` also comes after a `COMMIT` and for a handle whose `OPEN` failed; it is never an error.
 
-- **`OPEN` returns the finished size**, because the Sharp asks for it before the first byte. A file that is to be
-  converted is converted completely here. If that fails, the reply is 1D and the GUI shows the reason.
-- **Line ends are part of this.** A text file may come from Windows (CR LF), macOS or Linux (LF), with or without 1A.
-  `libsharpdx` gives it the form the Sharp's `LOAD` needs, and on the way back the computer's own.
-- **`COMMIT` is the moment to convert back.** Until then the folder is unchanged.
-- The firmware applies wildcards and puts in no more than 255 names. The program lists only names that fit 8.3.
+The program's side, in `sde`:
+
+- **A disk is served byte for byte.** It is a host drive (a folder that holds files as the Sharp saves them), one side of a
+  floppy image, or a temporary disk. A host drive looks to the Sharp exactly as it does in Calc-U-1403.
+- **`put` and `get` use a temporary disk** in memory. For `put` it holds the one file, already converted, and `sde` shows
+  the command, `LOAD "X:SUM"`. For `get` it is empty: the Sharp saves on it, and `sde` converts the finished file.
+- **Conversion on the fly** of a served folder is possible later, as an option of `sde` that is off by default. The
+  firmware and these messages don't change for it.
+- `OPEN` takes the file as it is then. `COMMIT` puts the new file in place; until then the old one is unchanged.
+- The firmware applies wildcards and shows no more than 255 names. The program lists only names that fit 8.3.
 - The program checks what only it can know: protected files (12), existing names (11), a full disk (13).
 
 ### 6.5 From the device: events
@@ -259,8 +270,8 @@ No reply. Sent only if asked for with `LISTEN`.
 `LOAD "X:T1"` of a 231-byte file. The drive answers the first two disk frames from this:
 
 ```
-device   21 OPEN   X, "T1      BAS"
-sde      A1        00, handle 1, size 231, attr 0
+device   21 OPEN   handle 1, X, "T1      BAS"
+sde      A1        00, size 231, attr 0
 device   22 READ   1, offset 0, 256
 sde      A2        00, 231 bytes
          …         the Sharp loads
@@ -321,7 +332,7 @@ is the current one.
 | File store | C++ | an interface with §6.4's operations; in v1 one implementation, over USB | new; takes the place of `Ce140fVolume` |
 | Messages | C++ | §6: frames and messages | new |
 | Tape | C++ and PIO | §7 | new |
-| Messages, store over a folder, conversion, printer text | Rust | the computer's side | new, in `sharpdx-io` |
+| Messages, disks (folder, floppy image, temporary), conversion, printer text | Rust | the computer's side | new, in `sharpdx-io` |
 
 - **Why C++ and not Rust:** Calc-U-1403's drive is C++, uses the standard library only, and is tested against the real
   ROM. `sde` needs no drive logic, so a Rust firmware would share only the messages with it.
@@ -340,7 +351,7 @@ is the current one.
 | `SAVE` after a BRK | – | `CLOSE` discards the new file (§5) |
 | Printer | 1.25 s a line | no wait (§4.4) |
 | Y: | X:'s disk when it has none | depends on the number of drives (§5), which the program sets. Calc-U sets one while its Y: has no disk, so nothing changes there |
-| Text files at `LOAD` | the drive converts line ends and adds 1A | neither drive does: `libsharpdx` converts, called by Calc-U's disks and by `sde` |
+| Text files at `LOAD` | passed on byte for byte, nothing is converted | the same. `sde` converts only for `put` and `get` (§6.4) |
 | Log | names through Calc-U's `files/HostFolder.hpp` | a small function of its own; the header isn't needed |
 
 Every rule of the Sharp's protocol stays as it is there. A fault found in one is fixed in both.

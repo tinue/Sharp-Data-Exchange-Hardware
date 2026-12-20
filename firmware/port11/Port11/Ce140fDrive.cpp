@@ -16,6 +16,7 @@ namespace {
 constexpr std::uint8_t kCr = 0x0D, kLf = 0x0A, kEof = 0x1A;
 constexpr std::size_t kBlock = 256;
 constexpr std::size_t kMaxItem = 80;      // characters of an INPUT# item
+constexpr std::size_t kMaxLine = 2048;    // of a text in LOAD: no program has a longer one
 constexpr std::size_t kMaxListed = 255;   // FILES counts in one byte
 constexpr std::uint64_t kMaxSize = 0xFFFFFF;
 
@@ -79,29 +80,11 @@ std::string targetName(const std::string& from, std::string to) {
     return to;
 }
 
-// A text file written on the computer: CR LF and a bare LF become CR (the
-// ROM drops LF and ends a line at CR); it ends at its first 1A, which is
-// added when missing.
-std::vector<std::uint8_t> asText(const std::vector<std::uint8_t>& in) {
-    std::vector<std::uint8_t> out;
-    for (std::size_t i = 0; i < in.size(); ++i) {
-        const std::uint8_t c = in[i];
-        if (c == kEof) break;
-        if (c == kLf) {
-            if (i == 0 || in[i - 1] != kCr) out.push_back(kCr);
-            continue;
-        }
-        out.push_back(c);
-    }
-    out.push_back(kEof);
-    return out;
-}
-
 } // namespace
 
-Ce140fDrive::Ce140fDrive(std::function<void(const std::string&, std::uint8_t)> log, std::string who,
-                         std::uint32_t ticksPerSecond, std::uint64_t startTicks)
-    : wire_(*this, ticksPerSecond, startTicks), log_(std::move(log)), who_{who, who} {}
+Ce140fDrive::Ce140fDrive(std::function<void(const std::vector<std::uint8_t>&)> send,
+                         std::function<void(const std::string&, std::uint8_t)> log, std::string who)
+    : send_(std::move(send)), log_(std::move(log)), who_{who, who} {}
 
 const std::string& Ce140fDrive::whoOf(const Ce140fVolume* v) const {
     return v && volumes_[kY].get() == v ? who_[kY] : who_[kX];
@@ -146,13 +129,9 @@ void Ce140fDrive::mediumChanging(int letter) {
         listed_ = -1;
         listed_volume_ = nullptr;
     }
-    if (loadVolume_ == v) {
-        loading_.clear();
-        loadPos_ = 0;
-        loadVolume_ = nullptr;
-    }
+    if (loadVolume_ == v) loadVolume_ = nullptr;   // the file stays readable
     if (saveVolume_ == v) {
-        saveName_.clear();
+        saving_.reset();
         saveVolume_ = nullptr;
     }
     if (lastVolume_ == v) lastVolume_ = nullptr;
@@ -160,7 +139,7 @@ void Ce140fDrive::mediumChanging(int letter) {
 
 Ce140fVolume* Ce140fDrive::volumeFor(int letter) {
     Ce140fVolume* v = volumes_[static_cast<std::size_t>(letter)].get();
-    if (letter == kY && (!v || !v->present())) v = volumes_[kX].get();   // Y: empty: X:'s disk
+    if (letter == kY && drives_ == 1) v = volumes_[kX].get();
     markUse(v);
     lastVolume_ = v;
     return v;
@@ -187,8 +166,12 @@ Ce140fVolume* Ce140fDrive::ready(int letter, const std::string& what, bool forma
 // ── The link ────────────────────────────────────────────────────────────
 
 void Ce140fDrive::selected(std::uint8_t code) {
+    sendingBlocks_ = false;
+    copies_.clear();
     if (code == Ce140fWire::kSelectAlone) {   // cold start, power-off: the files closed
         closeAll();
+        saving_.reset();
+        loading_ = {};
         expect_ = Expect::Nothing;
         return;
     }
@@ -216,22 +199,23 @@ void Ce140fDrive::received(std::uint8_t b) {
         if (b != sum_) return fail(kBadSum, "a frame");
         return frame(command_, params_);
     case Expect::SaveData: {
-        const std::size_t length = std::min(kBlock, saveSize_ - saving_.size());
+        const std::size_t length = std::min(kBlock, saveSize_ - saved_);
         if (block_.size() < length) {
             block_.push_back(b);
             return;
         }
         expect_ = Expect::Nothing;
         if (b != sumOf(status_, block_)) return fail(kBadSum, "SAVE " + shown(saveName_));
-        saving_.insert(saving_.end(), block_.begin(), block_.end());
+        markUse(saveVolume_);
+        VolumeError e = saving_ ? saving_->write(block_.data(), block_.size()) : VolumeError::Io;
+        saved_ += block_.size();
         block_.clear();
-        if (saving_.size() < saveSize_) {
+        if (e == VolumeError::None && saved_ < saveSize_) {
             answer(kOk);
             expect_ = Expect::SaveData;
             return;
         }
-        markUse(saveVolume_);
-        const VolumeError e = writeSave();
+        if (e == VolumeError::None) e = commitSave();
         if (e != VolumeError::None) return fail(volumeStatus(e), "SAVE " + shown(saveName_));
         return answer(kOk);
     }
@@ -254,7 +238,7 @@ void Ce140fDrive::received(std::uint8_t b) {
         const std::vector<Copy> copies = std::move(copies_);
         copies_.clear();
         for (const Copy& c : copies)
-            if (const VolumeError e = to->write(c.to, c.bytes); e != VolumeError::None)
+            if (const VolumeError e = copy(*c.from, *to, c.to); e != VolumeError::None)
                 return fail(volumeStatus(e), "COPY to " + shown(c.to));
         return answer(kOk);
     }
@@ -262,28 +246,94 @@ void Ce140fDrive::received(std::uint8_t b) {
         expect_ = Expect::Nothing;
         if (b != 0xFF) return;   // 00: the array is full
         OpenFile* f = openFile(static_cast<std::uint8_t>(inputFrom_));
-        std::vector<std::uint8_t> item;
-        if (f)
-            if (auto next = nextItem(*f, inputCommand_ == 0x20)) item = std::move(*next);
+        std::vector<std::uint8_t> item;   // past the end: an empty one
+        const bool failed = f && readItem(*f, inputCommand_ == 0x20, item) == kIoError;
+        if (failed) tell(f->volume, kIoError, "INPUT #" + std::to_string(inputFrom_));
         item.push_back(0x00);
         // Each further element sums from 0 (the ROM clears its sum after FF).
         std::vector<std::uint8_t> out = item;
         out.push_back(sumOf(0, item));
-        out.push_back(kOk);
-        wire_.send(out);
-        expect_ = Expect::Continue;
+        out.push_back(failed ? kIoError : kOk);
+        send_(out);
+        if (!failed) expect_ = Expect::Continue;
         return;
     }
     }
 }
 
-VolumeError Ce140fDrive::writeSave() { return saveVolume_ ? saveVolume_->write(saveName_, saving_) : VolumeError::Io; }
+VolumeError Ce140fDrive::commitSave() {
+    if (!saving_) return VolumeError::Io;
+    markUse(saveVolume_);
+    const std::unique_ptr<VolumeWriter> file = std::move(saving_);
+    return file->commit();
+}
+
+void Ce140fDrive::drained() {
+    if (sendingBlocks_) sendBlock();
+}
+
+void Ce140fDrive::sendBlock() {
+    markUse(loadVolume_);
+    const std::size_t n = std::min<std::size_t>(kBlock, loading_.size() - loading_.position);
+    std::vector<std::uint8_t> out(n);
+    sendingBlocks_ = false;
+    if (n > 0) {
+        if (loading_.file->read(loading_.position, out.data(), n) != VolumeError::None) {
+            // The status went out long ago: a wrong sum is what ends the LOAD.
+            tell(lastVolume_, kIoError, "LOAD");
+            out.assign(n, 0);
+            out.push_back(1);
+            return send_(out);
+        }
+        loading_.position += static_cast<std::uint32_t>(n);
+        out.push_back(sumOf(0, out));   // the first one's starts with the status, 00
+    }
+    if (loading_.position < loading_.size()) sendingBlocks_ = true;
+    else out.push_back(kOk);   // the closing status
+    send_(out);
+}
+
+VolumeError Ce140fDrive::copy(VolumeReader& from, Ce140fVolume& to, const std::string& name) {
+    VolumeError e = VolumeError::None;
+    const auto file = to.create(name, NewFile::Complete, 0, e);
+    if (!file) return e;
+    std::vector<std::uint8_t> piece;
+    for (std::uint32_t at = 0; at < from.size(); at += static_cast<std::uint32_t>(piece.size())) {
+        piece.resize(std::min<std::size_t>(kBlock, from.size() - at));
+        e = from.read(at, piece.data(), piece.size());
+        if (e == VolumeError::None) e = file->write(piece.data(), piece.size());
+        if (e != VolumeError::None) return e;
+    }
+    return file->commit();
+}
+
+// ── Reading in pieces ───────────────────────────────────────────────────
+
+std::optional<std::uint8_t> Ce140fDrive::Reading::at(std::uint32_t offset) {
+    if (offset >= size()) return std::nullopt;
+    if (offset < pieceAt_ || offset - pieceAt_ >= piece_.size()) {
+        piece_.resize(std::min<std::size_t>(kBlock, size() - offset));
+        pieceAt_ = offset;
+        if (file->read(offset, piece_.data(), piece_.size()) != VolumeError::None) {
+            piece_.clear();
+            failed = true;
+            return std::nullopt;
+        }
+    }
+    return piece_[offset - pieceAt_];
+}
+
+std::optional<std::uint8_t> Ce140fDrive::Reading::next() {
+    const auto b = at(position);
+    if (b) ++position;
+    return b;
+}
 
 // ── Answers ─────────────────────────────────────────────────────────────
 
 void Ce140fDrive::answer(std::uint8_t status) {
     status_ = status;
-    wire_.send({status});
+    send_({status});
 }
 
 void Ce140fDrive::answer(std::uint8_t status, const std::vector<std::uint8_t>& data, bool closing) {
@@ -292,11 +342,15 @@ void Ce140fDrive::answer(std::uint8_t status, const std::vector<std::uint8_t>& d
     out.insert(out.end(), data.begin(), data.end());
     out.push_back(sumOf(status, data));
     if (closing) out.push_back(status);
-    wire_.send(out);
+    send_(out);
+}
+
+void Ce140fDrive::tell(const Ce140fVolume* v, std::uint8_t status, const std::string& what) {
+    if (log_) log_(whoOf(v) + ": " + what + ": " + meaning(status) + ".", status);
 }
 
 void Ce140fDrive::fail(std::uint8_t status, const std::string& what) {
-    if (log_) log_(whoOf(lastVolume_) + ": " + what + ": " + meaning(status) + ".", status);
+    tell(lastVolume_, status, what);
     expect_ = Expect::Nothing;
     answer(status);
 }
@@ -334,18 +388,14 @@ std::uint8_t Ce140fDrive::closeFile(int n) {
     if (n < 2 || n > 7 || !files_[static_cast<std::size_t>(n)]) return kOk;
     OpenFile f = std::move(*files_[static_cast<std::size_t>(n)]);
     files_[static_cast<std::size_t>(n)].reset();
-    if (f.mode == OpenFile::Mode::Input || !f.dirty || !f.volume) return kOk;
+    if (!f.out) return kOk;
     markUse(f.volume);
     // The CE-140F ends every file it wrote with 1A, an empty one too; the PC
     // never sends it.
-    f.bytes.push_back(kEof);
-    const VolumeError e = f.volume->write(f.name, f.bytes);
-    if (e != VolumeError::None) {
-        const std::uint8_t s = volumeStatus(e);
-        if (log_) log_(whoOf(f.volume) + ": CLOSE " + shown(f.name) + ": " + meaning(s) + ".", s);
-        return s;
-    }
-    return kOk;
+    VolumeError e = f.out->write(&kEof, 1);
+    if (e == VolumeError::None) e = f.out->commit();
+    if (e != VolumeError::None) tell(f.volume, volumeStatus(e), "CLOSE " + shown(f.name));
+    return volumeStatus(e);
 }
 
 void Ce140fDrive::closeAll() {
@@ -355,12 +405,13 @@ void Ce140fDrive::closeAll() {
 // The next character of the text, CR LF as one CR; none at the 1A or at the
 // end of a file without one, which is when EOF(n) becomes true.
 std::optional<std::uint8_t> Ce140fDrive::nextChar(OpenFile& f) {
-    if (f.position >= f.bytes.size() || f.bytes[f.position] == kEof) {
+    const auto c = f.in.at(f.in.position);
+    if (!c || *c == kEof) {
         f.ended = true;
         return std::nullopt;
     }
-    const std::uint8_t c = f.bytes[f.position++];
-    if (c == kCr && f.position < f.bytes.size() && f.bytes[f.position] == kLf) ++f.position;
+    ++f.in.position;
+    if (*c == kCr && f.in.at(f.in.position) == kLf) ++f.in.position;
     return c;
 }
 
@@ -396,22 +447,40 @@ std::optional<std::vector<std::uint8_t>> Ce140fDrive::nextItem(OpenFile& f, bool
             quoted = false;
             c = nextNonBlank();
             if (c && !ends(*c)) {
-                --f.position;
+                --f.in.position;
                 return item;
             }
         } else {
-            const std::size_t next = f.position;
+            const std::uint32_t next = f.in.position;
             nextChar(f);
-            f.position = next;
+            f.in.position = next;
             return item;
         }
     }
     return item;
 }
 
+std::uint8_t Ce140fDrive::readItem(OpenFile& f, bool number, std::vector<std::uint8_t>& item) {
+    const std::uint32_t from = f.in.position;
+    const bool ended = f.ended;
+    f.in.failed = false;
+    auto next = nextItem(f, number);
+    if (f.in.failed) {
+        f.in.position = from;
+        f.ended = ended;
+        return kIoError;
+    }
+    if (!next) return kPastEnd;
+    item = std::move(*next);
+    return kOk;
+}
+
 // ── The frames ──────────────────────────────────────────────────────────
 
 void Ce140fDrive::frame(std::uint8_t command, const std::vector<std::uint8_t>& p) {
+    // Any other command ends a LOAD or SAVE that was left (BRK).
+    if (command != 0x17 && command != 0x0F && command != 0x12) loading_ = {};
+    if (command != 0x11 && command != 0x16) saving_.reset();
     switch (command) {
     case 0x03: {   // OPEN name mode file (7B12)
         const std::string name = shortName(p, 0);
@@ -424,28 +493,24 @@ void Ce140fDrive::frame(std::uint8_t command, const std::vector<std::uint8_t>& p
         OpenFile f;
         f.name = name;
         f.volume = v;
-        const auto entry = v->find(name);
+        VolumeError e = VolumeError::None;
         if (mode == 0x01) {   // INPUT
-            if (!entry) return fail(kNotFound, "OPEN " + shown(name));
-            VolumeError e = VolumeError::None;
-            auto bytes = v->read(name, e);
-            if (!bytes) return fail(volumeStatus(e), "OPEN " + shown(name));
-            f.bytes = std::move(*bytes);
-            f.mode = OpenFile::Mode::Input;
+            f.in.file = v->open(name, e);
+            if (!f.in.file) return fail(volumeStatus(e), "OPEN " + shown(name));
         } else {
-            if (entry && entry->isProtected) return fail(kProtected, "OPEN " + shown(name));
             f.mode = mode == 0x03 ? OpenFile::Mode::Append : OpenFile::Mode::Output;
+            std::uint32_t keep = 0;
             if (f.mode == OpenFile::Mode::Append) {   // only to a file that is there (manual p.32)
-                if (!entry) return fail(kNotFound, "OPEN " + shown(name));
-                VolumeError e = VolumeError::None;
-                auto bytes = v->read(name, e);
-                if (!bytes) return fail(volumeStatus(e), "OPEN " + shown(name));
-                f.bytes = std::move(*bytes);
+                Reading old;
+                old.file = v->open(name, e);
+                if (!old.file) return fail(volumeStatus(e), "OPEN " + shown(name));
                 // Appended in place of the 1A that ends the text.
-                if (const auto at = std::find(f.bytes.begin(), f.bytes.end(), kEof); at != f.bytes.end())
-                    f.bytes.erase(at, f.bytes.end());
+                for (auto c = old.next(); c && *c != kEof; c = old.next()) keep = old.position;
+                if (old.failed) return fail(kIoError, "OPEN " + shown(name));
             }
-            f.dirty = true;   // an OUTPUT file exists once it is closed, empty or not
+            // An OUTPUT file exists once it is closed, empty or not.
+            f.out = v->create(name, NewFile::Data, keep, e);
+            if (!f.out) return fail(volumeStatus(e), "OPEN " + shown(name));
         }
         files_[n] = std::move(f);
         return answer(kOk);
@@ -466,9 +531,11 @@ void Ce140fDrive::frame(std::uint8_t command, const std::vector<std::uint8_t>& p
         Ce140fVolume* v = ready(letterOf(p[0]), "FILES");
         if (!v) return;
         listed_volume_ = v;
-        listing_ = v->list(shortName(p, 0));
-        if (listing_.size() > kMaxListed) listing_.resize(kMaxListed);
+        VolumeError e = VolumeError::None;
+        listing_ = v->list(shortName(p, 0), e);
         listed_ = -1;
+        if (e != VolumeError::None) return fail(volumeStatus(e), "FILES");
+        if (listing_.size() > kMaxListed) listing_.resize(kMaxListed);
         return answer(kOk, {static_cast<std::uint8_t>(listing_.size())});
     }
     case 0x06: case 0x07: {   // the next / the previous entry (79B4, 79B0)
@@ -517,7 +584,9 @@ void Ce140fDrive::frame(std::uint8_t command, const std::vector<std::uint8_t>& p
         const bool protect = p[15] & 0x01;
         Ce140fVolume* v = ready(letterOf(p[0]), "SET " + shown(pattern));
         if (!v) return;
-        const auto found = v->list(pattern);
+        VolumeError listed = VolumeError::None;
+        const auto found = v->list(pattern, listed);
+        if (listed != VolumeError::None) return fail(volumeStatus(listed), "SET " + shown(pattern));
         if (found.empty()) return fail(kNotFound, "SET " + shown(pattern));
         for (const VolumeEntry& e : found)   // none is changed when one is open
             if (isOpen(v, e.name)) return fail(kFileOpen, "SET " + shown(e.name));
@@ -533,84 +602,74 @@ void Ce140fDrive::frame(std::uint8_t command, const std::vector<std::uint8_t>& p
         std::vector<std::string> names{from};
         if (wildcard(from)) {
             names.clear();
-            for (const VolumeEntry& e : src->list(from)) names.push_back(e.name);
+            VolumeError listed = VolumeError::None;
+            for (const VolumeEntry& e : src->list(from, listed)) names.push_back(e.name);
+            if (listed != VolumeError::None) return fail(volumeStatus(listed), "COPY " + shown(from));
             if (names.empty()) return fail(kNotFound, "COPY " + shown(from));
         }
         Ce140fVolume* dst = volumeFor(letterOf(p[14]));
-        // One letter, or two drives with their disks: at once. Another letter
-        // on the same disk: the other disk. The PC asks for it once and sends
-        // FF when it is in; all copies go to the volume in then.
-        const bool atOnce = p[0] == p[14] || (dst && dst != src);
+        // One letter, or two drives: at once. The other letter of one drive:
+        // the other disk. The PC asks for it once and sends FF when it is in;
+        // all copies go to the volume in then.
+        const bool atOnce = letterOf(p[0]) == letterOf(p[14]) || drives_ == 2;
         if (atOnce && dst != src && !(dst = ready(letterOf(p[14]), "COPY to " + shown(to)))) return;
-        copies_.clear();
         for (const std::string& name : names) {
             VolumeError e = VolumeError::None;
-            auto bytes = src->read(name, e);
-            if (!bytes) return fail(volumeStatus(e), "COPY " + shown(name));
+            auto file = src->open(name, e);
+            if (!file) return fail(volumeStatus(e), "COPY " + shown(name));
             const std::string target = targetName(name, to);
             if (!atOnce) {
-                copies_.push_back({target, std::move(*bytes)});
+                copies_.push_back({target, std::move(file)});
                 continue;
             }
-            e = dst->write(target, *bytes);
+            e = copy(*file, *dst, target);
             if (e != VolumeError::None) return fail(volumeStatus(e), "COPY to " + shown(target));
         }
         if (atOnce) return answer(kOk);
         copyLetter_ = letterOf(p[14]);
         expect_ = Expect::DiskChange;
         status_ = kChangeDisk;
-        wire_.send({kChangeDisk});
+        send_({kChangeDisk});
         return;
     }
     case 0x0E: {   // open for LOAD, MERGE, CHAIN, LOAD M: type, size (6EA4, 7524)
         const std::string name = shortName(p, 0);
         Ce140fVolume* v = ready(letterOf(p[0]), "LOAD " + shown(name));
         if (!v) return;
-        const auto entry = wildcard(name) ? std::nullopt : v->find(name);
-        if (!entry) return fail(kNotFound, "LOAD " + shown(name));
+        if (wildcard(name)) return fail(kNotFound, "LOAD " + shown(name));
         VolumeError e = VolumeError::None;
-        auto bytes = v->read(name, e);
-        if (!bytes) return fail(volumeStatus(e), "LOAD " + shown(name));
-        loading_ = !bytes->empty() && (*bytes)[0] == 0xFF ? std::move(*bytes) : asText(*bytes);
-        loadPos_ = 0;
+        loading_.file = v->open(name, e);
+        if (!loading_.file) return fail(volumeStatus(e), "LOAD " + shown(name));
         loadVolume_ = v;
-        std::vector<std::uint8_t> reply{static_cast<std::uint8_t>(entry->isProtected ? 0x21 : 0x20)};
+        std::vector<std::uint8_t> reply{static_cast<std::uint8_t>(loading_.file->isProtected() ? 0x21 : 0x20)};
         const auto size = threeBytes(loading_.size());
         reply.insert(reply.end(), size.begin(), size.end());
         return answer(kOk, reply);
     }
     case 0x17: {   // one byte (6EF5, 723B)
         markUse(loadVolume_);
-        const std::uint8_t b = loadPos_ < loading_.size() ? loading_[loadPos_++] : kEof;
+        loading_.failed = false;
+        const std::uint8_t b = loading_.next().value_or(kEof);
+        if (loading_.failed) return fail(kIoError, "LOAD");
         return answer(kOk, {b});
     }
-    case 0x0F: {   // the rest of a binary file, in blocks of 256 from here (7026, 75D9)
-        markUse(loadVolume_);
-        std::vector<std::uint8_t> out{kOk};
-        std::uint8_t sum = kOk;
-        std::size_t inBlock = 0;
-        for (; loadPos_ < loading_.size(); ++loadPos_) {
-            out.push_back(loading_[loadPos_]);
-            sum = static_cast<std::uint8_t>(sum + loading_[loadPos_]);
-            if (++inBlock == kBlock || loadPos_ + 1 == loading_.size()) {
-                out.push_back(sum);
-                sum = 0;
-                inBlock = 0;
-            }
-        }
-        out.push_back(kOk);   // the closing status
-        status_ = kOk;
-        wire_.send(out);
-        return;
-    }
+    case 0x0F:   // the rest of a binary file, in blocks of 256 from here (7026, 75D9)
+        answer(kOk);
+        return sendBlock();
     case 0x12: {   // one text line, to CR or 1A (6F41)
         markUse(loadVolume_);
+        loading_.failed = false;
         std::vector<std::uint8_t> line;
-        while (loadPos_ < loading_.size()) {
-            const std::uint8_t c = loading_[loadPos_++];
-            line.push_back(c);
-            if (c == kCr || c == kEof) break;
+        // The LF of a CR LF is left out: the ROM takes the byte after CR for
+        // the sum. Any other LF is sent.
+        if (loading_.position > 0 && loading_.at(loading_.position) == kLf && loading_.at(loading_.position - 1) == kCr)
+            ++loading_.position;
+        while (const auto c = loading_.next()) {
+            line.push_back(*c);
+            if (*c == kCr || *c == kEof) break;
+            if (line.size() == kMaxLine) return fail(kIoError, "LOAD of a file without line ends (CR)");
         }
+        if (loading_.failed) return fail(kIoError, "LOAD");
         if (line.empty() || (line.back() != kCr && line.back() != kEof)) line.push_back(kEof);
         return answer(kOk, line, true);
     }
@@ -619,25 +678,24 @@ void Ce140fDrive::frame(std::uint8_t command, const std::vector<std::uint8_t>& p
         if (wildcard(name)) return fail(kBadName, "SAVE " + shown(name));
         Ce140fVolume* v = ready(letterOf(p[0]), "SAVE " + shown(name));
         if (!v) return;
-        if (const auto e = v->find(name); e && e->isProtected) return fail(kProtected, "SAVE " + shown(name));
+        VolumeError e = VolumeError::None;
+        saving_ = v->create(name, NewFile::Complete, 0, e);
+        if (!saving_) return fail(volumeStatus(e), "SAVE " + shown(name));
         saveVolume_ = v;
         saveName_ = name;
-        saving_.clear();
-        block_.clear();
-        saveSize_ = 0;
         return answer(kOk);
     }
     case 0x11: {   // the size of SAVE / SAVE M; the data frames follow (7350, 76E7)
-        if (saveName_.empty()) return fail(kNotOpen, "SAVE");
+        if (!saving_) return fail(kNotOpen, "SAVE");
         saveSize_ = static_cast<std::size_t>(p[1] | (p[2] << 8) | (p[3] << 16));
-        saving_.clear();
+        saved_ = 0;
         block_.clear();
-        answer(kOk);
         if (saveSize_ == 0) {
-            const VolumeError e = writeSave();
-            if (e != VolumeError::None && log_) log_(whoOf(saveVolume_) + ": SAVE " + shown(saveName_) + ": " + meaning(volumeStatus(e)) + ".", volumeStatus(e));
-            return;
+            const VolumeError e = commitSave();
+            if (e != VolumeError::None) return fail(volumeStatus(e), "SAVE " + shown(saveName_));
+            return answer(kOk);
         }
+        answer(kOk);
         expect_ = Expect::SaveData;
         return;
     }
@@ -653,7 +711,7 @@ void Ce140fDrive::frame(std::uint8_t command, const std::vector<std::uint8_t>& p
         return;
     }
     case 0x16: {   // SAVE ,A: one line follows (7490)
-        if (saveName_.empty()) return fail(kNotOpen, "SAVE");
+        if (!saving_) return fail(kNotOpen, "SAVE");
         block_.clear();
         sumNext_ = false;
         answer(kOk);
@@ -666,10 +724,10 @@ void Ce140fDrive::frame(std::uint8_t command, const std::vector<std::uint8_t>& p
         if (!f) return fail(kNotOpen, what);
         if (f->mode != OpenFile::Mode::Input) return fail(kWrongMode, what);
         const bool number = command == 0x14 || command == 0x20;
-        auto item = nextItem(*f, number);
-        if (!item) return fail(kPastEnd, what);
-        item->push_back(0x00);
-        answer(kOk, *item, true);
+        std::vector<std::uint8_t> item;
+        if (const std::uint8_t s = readItem(*f, number, item); s != kOk) return fail(s, what);
+        item.push_back(0x00);
+        answer(kOk, item, true);
         if (command == 0x1F || command == 0x20) {
             inputFrom_ = p[0];
             inputCommand_ = command;
@@ -685,12 +743,12 @@ void Ce140fDrive::frame(std::uint8_t command, const std::vector<std::uint8_t>& p
     case 0x1B: {   // LOF (7E6B): the size in bytes
         OpenFile* f = openFile(p[0]);
         if (!f) return fail(kNotOpen, "LOF " + std::to_string(p[0]));
-        return answer(kOk, threeBytes(f->bytes.size()));
+        return answer(kOk, threeBytes(f->out ? f->out->size() : f->in.size()));
     }
     case 0x1C: {   // LOC (7E2F): records of 256 read or written
         OpenFile* f = openFile(p[0]);
         if (!f) return fail(kNotOpen, "LOC " + std::to_string(p[0]));
-        const std::size_t done = f->mode == OpenFile::Mode::Input ? f->position : f->bytes.size();
+        const std::size_t done = f->out ? f->out->size() : f->in.position;
         const std::size_t records = std::min<std::size_t>(done / kBlock, 0xFFFF);
         return answer(kOk, {static_cast<std::uint8_t>(records), static_cast<std::uint8_t>(records >> 8)});
     }
@@ -709,21 +767,16 @@ void Ce140fDrive::textEnded() {
     if (command_ == 0x15) {
         OpenFile* f = openFile(static_cast<std::uint8_t>(printTo_));
         if (!f) return fail(kNotOpen, "PRINT #" + std::to_string(printTo_));
-        f->bytes.insert(f->bytes.end(), block_.begin(), block_.end() - 1);   // without the 00
-        f->dirty = true;
+        const VolumeError e = f->out->write(block_.data(), block_.size() - 1);   // without the 00
         block_.clear();
+        if (e != VolumeError::None) return fail(volumeStatus(e), "PRINT #" + std::to_string(printTo_));
         return answer(kOk);
     }
     // SAVE ,A: a line, or the 1A that ends the file.
-    saving_.insert(saving_.end(), block_.begin(), block_.end());
-    const bool last = block_.size() == 1 && block_[0] == kEof;
+    VolumeError e = saving_ ? saving_->write(block_.data(), block_.size()) : VolumeError::Io;
+    if (e == VolumeError::None && block_.size() == 1 && block_[0] == kEof) e = commitSave();
     block_.clear();
-    if (last) {
-        markUse(saveVolume_);
-        const VolumeError e = writeSave();
-        saveName_.clear();
-        if (e != VolumeError::None) return fail(volumeStatus(e), "SAVE");
-    }
+    if (e != VolumeError::None) return fail(volumeStatus(e), "SAVE " + shown(saveName_));
     return answer(kOk);
 }
 

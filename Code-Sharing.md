@@ -1,6 +1,6 @@
 # Sharing code with Calc-U-1403 (H8)
 
-2026-12-20, decided. Written against Calc-U `fbd5bec6`. Nothing in Calc-U has been changed.
+2026-12-20, decided. Written against Calc-U `fbd5bec6`; what is done since is in the [order of work](#order-of-work).
 
 ## Decision
 
@@ -60,13 +60,14 @@ about 100 of the Pico's 264 KB, and a long data file wouldn't fit at all.
 |---|---|---|
 | Y: | X:'s disk when Y: has none | the program says how many drives there are. **One:** there is no Y:, so a `COPY` between the letters asks for the other disk. **Two:** each has its own disk, and an empty one gives 15 |
 
-- The drive passes a file's bytes on as they are. A text with bare LFs as line ends doesn't load; `sde convert` writes
-  it with CR LF.
+- The drive passes a file's bytes on as they are, in Calc-U and here. A text with bare LFs as line ends doesn't load.
+  `sde` converts it before it is on the disk: when it writes to a floppy image or a host drive, and for the temporary disk
+  of a `put`.
 - `sde` sets the number of drives with a new message, `DRIVES` (specification, §6.3). One folder is one drive; a
   folder and a floppy image are two. Calc-U sets one while its Y: has no disk, so it behaves as today.
 
-**To add with step 4:** `Ce140fWire` should say when a nibble is to be on the data lines. Real outputs must be switched
-on and off, and a nibble 0 looks like none. Until then `firmware/bringup/port.hpp` works it out from ACK and BUSY.
+`Ce140fWire::sending()` says when a nibble is to be on the data lines: real outputs must be switched on and off, and a
+nibble 0 looks like none.
 
 ## The alternatives
 
@@ -83,7 +84,7 @@ on and off, and a nibble 0 looks like none. Until then `firmware/bringup/port.hp
 | 1, done | Calc-U | steps 1 to 3 | all its tests pass unchanged |
 | 2, done | here | the script and the pinned copy; the test firmware uses it instead of its own `select.hpp` and `printer.hpp` | `LPRINT` and `LLIST` work as today, on the PC-1402 and the PC-1403 |
 | 3, printer done | here | the real firmware: USB serial with the frames of §6, the printer first | the printed text arrives in `sde` |
-| 4 | Calc-U | steps 4 and 5 | its tests pass; new ones for the pieces and for one and two drives |
-| 5 | here | the drive over USB | step 5 of the specification's §9 |
+| 4, done | Calc-U | steps 4 and 5 | its tests pass; new ones for the pieces and for one and two drives |
+| 5, written, not yet tried on a Sharp | here, `sde` | the drive over USB | step 5 of the specification's §9 |
 
 USB sound (§7) is independent of all this and can be tried at any time.

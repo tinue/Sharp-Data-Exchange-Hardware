@@ -32,6 +32,7 @@ void Ce140fWire::update(const Port11Lines& lines, std::uint64_t cycle) {
     now_ = cycle;
     const Port11Lines was = lines_;
     lines_ = lines;
+    if (was.busy != lines.busy || was.xout != lines.xout) moved_ = cycle;
     if (!was.xout && lines.xout) idle();   // a new select, whatever was under way
     if (state_ == State::Idle) {
         if (const auto code = select_.step(was, lines, cycle)) {
@@ -61,9 +62,14 @@ void Ce140fWire::timed(std::uint64_t cycle) {
         data_ = static_cast<std::uint8_t>(queue_.front() & 0x0F);
         ack_ = true;
         presented_ = true;
+        moved_ = cycle;
         nibble_ = 0;
         held_ = false;
     }
+    const bool inByte = nibble_ != 0 || held_;
+    if ((state_ == State::Receive || state_ == State::Send) && (inByte || presented_) &&
+        cycle - moved_ >= (inByte ? 3 : 12) * second_)
+        idle();
 }
 
 void Ce140fWire::edges(const Port11Lines& was, const Port11Lines& now, std::uint64_t cycle) {
@@ -106,6 +112,7 @@ void Ce140fWire::edges(const Port11Lines& was, const Port11Lines& now, std::uint
                 queue_.pop_front();
                 presented_ = false;
                 nibble_ = 0;
+                if (queue_.empty()) link_.drained();   // may queue more
                 if (queue_.empty()) state_ = State::Receive;
                 else sendAt_ = cycle;   // the next byte at once: the computer waits for ACK high
             }
