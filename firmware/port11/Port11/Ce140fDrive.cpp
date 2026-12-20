@@ -745,11 +745,11 @@ void Ce140fDrive::frame(std::uint8_t command, const std::vector<std::uint8_t>& p
         if (!f) return fail(kNotOpen, "LOF " + std::to_string(p[0]));
         return answer(kOk, threeBytes(f->out ? f->out->size() : f->in.size()));
     }
-    case 0x1C: {   // LOC (7E2F): records of 256 read or written
+    case 0x1C: {   // LOC (7E2F): the full records of 256 written; the record being read, from 1
         OpenFile* f = openFile(p[0]);
         if (!f) return fail(kNotOpen, "LOC " + std::to_string(p[0]));
         const std::size_t done = f->out ? f->out->size() : f->in.position;
-        const std::size_t records = std::min<std::size_t>(done / kBlock, 0xFFFF);
+        const std::size_t records = std::min<std::size_t>(done / kBlock + (f->out ? 0 : 1), 0xFFFF);
         return answer(kOk, {static_cast<std::uint8_t>(records), static_cast<std::uint8_t>(records >> 8)});
     }
     case 0x1D: {   // DSKF (7E63), drive 01 X / 02 Y: the free bytes
