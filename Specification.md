@@ -36,7 +36,7 @@ This document doesn't repeat them. Where it differs from one of them without say
 | Select, handshakes, time-outs, BRK | yes | – |
 | Disk commands, sums, `INPUT#` items, the closing 1A | yes | – |
 | Names, files, replacing, the folder | – | yes |
-| Converting: tokenizing, text, `.asm`, or not at all | never | yes |
+| Converting: tokenizing, text and its line ends, `.asm`, or not at all | never | yes, all of it by `libsharpdx` |
 | Printer codes to text and paper | – | yes |
 | Tape: pulses to samples and back | yes | – |
 | Tape: files to sound and back | – | yes |
@@ -156,15 +156,17 @@ CE-140F spec, §4 and §5, complete, with these points:
 | Point | v1 |
 |---|---|
 | The drive | always answers while the interface has power. Without a store, commands get 15, "no disk", at once |
-| X: | the folder `sde` serves |
-| Y: | 15. The protocol has room for it |
+| Number of drives | one or two, as `sde` says with `DRIVES` (§6.3); one until then |
+| X:, and Y: with two drives | what `sde` serves there: a folder or a floppy image. The firmware doesn't know which. A drive with nothing in it gives 15 |
+| Y: with one drive | there is no Y:, as with a real CE-140F. Y: means the disk in X:, and a `COPY` between the two letters asks for the other disk (below) |
 | `INIT` | 1A, refused |
 | `OPEN … FOR INPUT` | the file as it was at `OPEN`. Later changes on the computer don't show |
 | `OPEN … FOR OUTPUT` / `APPEND` | written to a new file, which replaces the old one at `CLOSE`. `APPEND` starts with the old content |
 | `SAVE` | the same. The last status is sent only after `COMMIT` (§6.4) succeeded |
 | BRK during a `SAVE` | the new file is discarded, the old one stays |
 | BRK otherwise | files opened with `OPEN` stay open |
-| `COPY` within X: | done by the firmware with read and write requests |
+| `COPY` within a letter, or between two drives | at once, by the firmware, with read and write requests |
+| `COPY` between X: and Y: with one drive | the firmware opens the sources and answers FF; the Sharp shows "INSERT DISK INTO Y:". The user changes the disk in `sde` and presses ENTER. The firmware then writes to the disk that is in now |
 | `FILES` | the list as it was at command 05 |
 | `DSKF` | the store's free space, at most FFFFFF |
 | No answer from `sde` within 8 s | 1D. The Sharp gives up after about 10 s |
@@ -192,6 +194,8 @@ COBS( type:1  id:2  body:0…512  crc:2 )  00
 - The program opens the port (DTR on) and sends `HELLO`. Without it the device sends nothing.
 - `HELLO` starts afresh: serving is off, handles are gone, unfinished files are discarded.
 - Serving ends at `SERVE` off, when the port closes (DTR off) or when USB goes to sleep.
+- To change a disk, `sde` sends `SERVE` off and on for that drive. Handles that `OPEN` gave before stay readable until
+  `CLOSE`: a `COPY` with one drive reads its sources after the change.
 - At `SERVE` off the device first commits its open data files, as a real disk change would. If the port just vanished,
   `sde` does the same with the files it holds from `OPEN … FOR OUTPUT`, and discards an unfinished `SAVE`.
 - The protocol version is one number. It goes up with every incompatible change. `sde` refuses a newer one and offers
@@ -202,9 +206,10 @@ COBS( type:1  id:2  body:0…512  crc:2 )  00
 | Type | Name | Body | Reply after the status |
 |---|---|---|---|
 | 01 | `HELLO` | protocol version:1 | protocol version:1, firmware version:3, hardware version:1, stores:1 (bit 0 USB, bit 1 card), serial number:8 |
-| 02 | `SERVE` | drive:1 (0 X:, 1 Y:), on:1 | – |
+| 02 | `SERVE` | drive:1 (0 X:, 1 Y:), on:1 | –. On puts a disk into the drive, off takes it out. Y: with one drive: 15 |
 | 03 | `LISTEN` | events:1 (bit 0 printer, bit 1 cassette, bit 2 drive activity, bit 3 log) | – |
 | 04 | `UPDATE` | `55 50 44 54` | –; the device then restarts as the Pico's USB drive for a `.uf2` |
+| 05 | `DRIVES` | count:1 (1 or 2) | –. 1 after `HELLO`. Only while nothing is served |
 
 ### 6.4 From the device: the file store
 
@@ -231,6 +236,8 @@ The program's side:
 
 - **`OPEN` returns the finished size**, because the Sharp asks for it before the first byte. A file that is to be
   converted is converted completely here. If that fails, the reply is 1D and the GUI shows the reason.
+- **Line ends are part of this.** A text file may come from Windows (CR LF), macOS or Linux (LF), with or without 1A.
+  `libsharpdx` gives it the form the Sharp's `LOAD` needs, and on the way back the computer's own.
 - **`COMMIT` is the moment to convert back.** Until then the folder is unchanged.
 - The firmware applies wildcards and puts in no more than 255 names. The program lists only names that fit 8.3.
 - The program checks what only it can know: protected files (12), existing names (11), a full disk (13).
@@ -331,7 +338,8 @@ is the current one.
 | Memory | each open file whole in memory | in pieces through `READ` and `WRITE`: 264 KB don't hold six large files |
 | `SAVE` after a BRK | – | `CLOSE` discards the new file (§5) |
 | Printer | 1.25 s a line | no wait (§4.4) |
-| Y: | X:'s disk when empty | 15 (§5) |
+| Y: | X:'s disk when it has none | depends on the number of drives (§5), which the program sets. Calc-U sets one while its Y: has no disk, so nothing changes there |
+| Text files at `LOAD` | the drive converts line ends and adds 1A | neither drive does: `libsharpdx` converts, called by Calc-U's disks and by `sde` |
 | Log | names through Calc-U's `files/HostFolder.hpp` | a small function of its own; the header isn't needed |
 
 Every rule of the Sharp's protocol stays as it is there. A fault found in one is fixed in both.
@@ -395,7 +403,7 @@ Each step ends with a test that must pass before the next.
 | H5 | The connector: 2.5 mm pitch, 11 pins | 2.54 mm pins are off by 0.2 mm at each end if centred. Try |
 | H6 | Does macOS ever choose a newly connected sound card as its default output? | §7.2 keeps its sounds from the Sharp except during `CLOAD` |
 | H7 | The licence | GPL 3, as Sharp-Data-Exchange |
-| H8 | How does the firmware get Calc-U's drive code: a copy, or a part both repositories use? | decide before step 3, which needs its select code |
+| H8 | How does the firmware get Calc-U's drive code? | decided: it stays in Calc-U as a library of its own, and this repository takes a pinned copy ([Code-Sharing](Code-Sharing.md)) |
 
 ## 11. v2
 
