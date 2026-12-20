@@ -1,5 +1,6 @@
 // Bring-up of the breadboard: set and read every line by hand, find which
-// output reaches which input, and take the Sharp's device select, printer bytes and disk bytes.
+// output reaches which input, and take the Sharp's device select, printer bytes and disk commands, with a
+// small test disk in memory.
 // Commands come over USB serial, or the UART on GP0 and GP1.
 
 #include <cctype>
@@ -145,6 +146,7 @@ void portCore() {
         monitorRuns = true;
         Port port(send);
         bool ack = false;
+        int driven = -1; // the nibble on the data lines, or none
         std::uint32_t linesWere = 0, recorded = 0;
         while (monitorWanted) {
             const std::uint32_t in = filteredInputs();
@@ -162,11 +164,20 @@ void portCore() {
             // The GPIOs of the data lines are in the order of c1403::kIo1 to kDin.
             port.step(time_us_64(), {(in >> kBusy & 1) != 0, (in >> kXout & 1) != 0,
                                      static_cast<std::uint8_t>(in >> kNibble & 0xF)});
+            // The nibble is on the lines before ACK rises, and stays until ACK is low.
+            const int nibble = port.sending() ? port.nibble() : -1;
+            if (nibble >= 0 && nibble != driven) {
+                drive(static_cast<unsigned>(nibble));
+                busy_wait_us(2);
+            }
             ack = port.ack();
             gpio_put(kAck, ack);
+            if (nibble < 0 && driven >= 0) release();
+            driven = nibble;
             if (const std::uint32_t took = time_us_32() - now; took > slowest) slowest = took;
         }
         gpio_put(kAck, false);
+        release();
         monitorRuns = false;
     }
 }
@@ -227,8 +238,11 @@ void print(std::uint8_t byte) {
     length = 0;
 }
 
-// The bytes of a disk frame, on one line until something else comes.
-void printDisk(std::uint8_t byte, bool first) { printf(first ? "disk bytes: %02X" : " %02X", byte); }
+// The bytes of a disk frame, a new line whenever the direction changes.
+void printDisk(const Event& e, bool newLine) {
+    if (newLine) printf(e.kind == Event::Kind::DiskByte ? "disk, from the Sharp:" : "disk, to the Sharp:  ");
+    printf(" %02X", e.value);
+}
 
 void print(const Edge& e) {
     static std::uint32_t lines = 0, start = 0, last = 0;
@@ -374,9 +388,12 @@ int main() {
     stdio_init_all();
     queue_init(&events, sizeof(Event), 1024);
     queue_init(&edges, sizeof(Edge), 2048);
-    multicore_launch_core1(portCore);
+    // The default of 2 KB is little for the drive's commands.
+    static std::uint32_t stack[2048];
+    multicore_launch_core1_with_stack(portCore, stack, sizeof stack);
 
     bool connected = false, inDisk = false;
+    Event::Kind before = Event::Kind::Select;
     std::uint32_t lostShown = 0, lostEdgesShown = 0;
     for (;;) {
         // Slow blinking: the firmware runs. Fast: the select monitor is on.
@@ -395,13 +412,17 @@ int main() {
         }
         Event event;
         while (queue_try_remove(&events, &event)) {
-            const bool disk = event.kind == Event::Kind::DiskByte;
-            if (inDisk && !disk) printf("\n");
-            if (disk) printDisk(event.value, !inDisk);
+            const bool disk = event.kind == Event::Kind::DiskByte || event.kind == Event::Kind::DiskAnswer;
+            const bool newLine = event.kind != before;
+            if (inDisk && newLine) printf("\n");
+            if (disk) printDisk(event, newLine);
+            else if (event.kind == Event::Kind::DiskError)
+                printf("disk error %02X: %s\n", event.value, c1403::Ce140fDrive::meaning(event.value));
             else if (event.kind == Event::Kind::Select) print(event.select);
             else if (event.kind == Event::Kind::PrinterByte) print(event.value);
             else printf("printer byte LOST after %u bits: a new select began\n", event.value);
             inDisk = disk;
+            before = event.kind;
         }
         if (lostShown != lostEvents) {
             lostShown = lostEvents;

@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
+#include <string>
 #include <vector>
 
 #include "port.hpp"
@@ -52,6 +53,7 @@ struct Sharp {
     void printerByte(std::uint8_t byte) { for (int i = 0; i < 8; ++i) printerBit(byte >> i & 1); }
     void diskByte(std::uint8_t byte) {
         for (const int nibble : {byte & 15, byte >> 4}) {
+            CHECK(!port.sending());
             l.data = static_cast<std::uint8_t>(nibble);
             run(20);
             l.busy = true;
@@ -59,8 +61,52 @@ struct Sharp {
             CHECK(port.ack());
             l.busy = false;
             run(20);
-            CHECK(!port.ack());
         }
+    }
+    // A byte from the drive. Its nibble is on the lines when ACK rises, until BUSY falls.
+    std::uint8_t diskRead() {
+        int byte = 0;
+        for (const int shift : {0, 4}) {
+            for (int us = 0; !port.ack(); ++us) {
+                CHECK(us < 10000);
+                run(1);
+            }
+            CHECK(port.sending());
+            byte |= port.nibble() << shift;
+            run(20);
+            l.busy = true;
+            run(20);
+            CHECK(!port.ack() && port.sending());
+            l.busy = false;
+            run(1);
+        }
+        return static_cast<std::uint8_t>(byte);
+    }
+    // Command 41, the frame and its sum; then the status.
+    int frame(const std::vector<std::uint8_t>& bytes, bool read = true) {
+        run(2000);
+        select(0x41);
+        CHECK(!port.sending());
+        run(9000);
+        std::uint8_t sum = 0;
+        for (const std::uint8_t b : bytes) diskByte(b), sum += b;
+        diskByte(sum);
+        return status = read ? diskRead() : -1;
+    }
+    int status = 0;
+    // The data after the status, and its sum.
+    std::vector<std::uint8_t> rest(int count) {
+        std::vector<std::uint8_t> out;
+        int sum = status;
+        for (int i = 0; i < count; ++i) out.push_back(diskRead()), sum += out.back();
+        CHECK(diskRead() == (sum & 255));
+        return out;
+    }
+    static std::vector<std::uint8_t> name(std::uint8_t command, const char* n, std::initializer_list<std::uint8_t> more = {}) {
+        std::vector<std::uint8_t> out{command, 'X', ':'};
+        for (; *n; ++n) out.push_back(static_cast<std::uint8_t>(*n));
+        out.insert(out.end(), more);
+        return out;
     }
 };
 
@@ -125,15 +171,52 @@ int main() {
         s.printerByte(0x0D);
         CHECK(events.back().kind == Event::Kind::PrinterByte && events.back().value == 0x0D);
     }
-    {   // Disk bytes: every value. The printer stays out of it.
+    const auto text = [](const std::vector<std::uint8_t>& v) { return std::string(v.begin(), v.end()); };
+    {   // FILES, both files, then past the end.
         Sharp s;
-        s.select(0x41);
-        s.run(9000);
-        for (int v = 0; v < 256; ++v) {
-            s.diskByte(static_cast<std::uint8_t>(v));
-            CHECK(events.back().kind == Event::Kind::DiskByte && events.back().value == v);
+        CHECK(s.frame(Sharp::name(0x05, "*       .*  ")) == 0);
+        CHECK(s.rest(1) == std::vector<std::uint8_t>{2});
+        CHECK(s.frame({0x06}) == 0 && text(s.rest(15)).substr(0, 14) == "X:DATA    .TXT");
+        CHECK(s.frame({0x06}) == 0 && text(s.rest(15)).substr(0, 14) == "X:HELLO   .BAS");
+        CHECK(s.frame({0x06}) == 0x10);
+        CHECK(events[events.size() - 2].kind == Event::Kind::DiskError && events.back().kind == Event::Kind::DiskAnswer);
+    }
+    {   // SAVE of every byte value, in two blocks, then LOAD M's way to read it back.
+        Sharp s;
+        std::vector<std::uint8_t> file(400);
+        for (int i = 0; i < 400; ++i) file[i] = static_cast<std::uint8_t>(i ? i * 7 : 0xFF);
+        CHECK(s.frame(Sharp::name(0x10, "T       .BAS", {0x20})) == 0);
+        CHECK(s.frame({0x11, 0x00, 400 & 255, 400 >> 8, 0}) == 0);
+        for (int from = 0; from < 400; from += 256) {
+            std::uint8_t sum = 0;
+            for (int i = from; i < 400 && i < from + 256; ++i) s.diskByte(file[i]), sum += file[i];
+            s.diskByte(sum);
+            CHECK(s.diskRead() == 0);
         }
-        CHECK(events.size() == 257);
+        CHECK(s.frame(Sharp::name(0x0E, "T       .BAS")) == 0);
+        CHECK(s.rest(4) == (std::vector<std::uint8_t>{0x20, 400 & 255, 400 >> 8, 0}));
+        CHECK(s.frame({0x0F, 0x00}) == 0);
+        std::vector<std::uint8_t> back;
+        for (int from = 0; from < 400; from += 256) {
+            std::uint8_t sum = 0;
+            for (int i = from; i < 400 && i < from + 256; ++i) back.push_back(s.diskRead()), sum += back.back();
+            CHECK(s.diskRead() == sum);
+        }
+        CHECK(back == file && s.diskRead() == 0);
+        s.run(2000);
+        CHECK(!s.port.sending() && !s.port.ack());
+    }
+    {   // BRK while an answer waits: the data lines are let go at once.
+        Sharp s;
+        s.frame(Sharp::name(0x05, "*       .*  "), false);
+        s.run(2000);
+        CHECK(s.port.sending() && s.port.ack());
+        s.l.xout = true;
+        s.run(1);
+        CHECK(!s.port.sending() && !s.port.ack());
+        s.l.xout = false;
+        s.run(5000);
+        CHECK(s.frame(Sharp::name(0x05, "*       .BAS")) == 0 && s.rest(1) == std::vector<std::uint8_t>{1});
     }
     std::puts("ok");
 }

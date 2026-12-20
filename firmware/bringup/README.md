@@ -41,9 +41,12 @@ Then plug in USB, type `m` (the LED blinks fast) and switch the Sharp on. Don't 
 | On a PC-1403 | Expected |
 |---|---|
 | `LPRINT "A"` | `select 0F`, `select 20`, `printer code 0F`, `select 20`, then the line and `printer code 0E` |
-| `FILES "X:"` | `select 41`, then `disk bytes:` with the command 05, the name and a sum |
+| `FILES "X:"` | `DATA.TXT`, then with ENTER `HELLO.BAS` |
+| `LOAD "X:HELLO"`, then `RUN` | `HELLO FROM PICO`, then with ENTER 42 |
+| `SAVE "X:T"`, `NEW`, `LOAD "X:T"` | the program is back |
 
-`FILES` then ends with ERROR 8, because nothing answers. On a PC-1401 or PC-1402 only printing
+The disk is a small one in the Pico's memory (`test_disk.hpp`). It starts afresh whenever `m` turns the monitor on.
+The console shows every byte of a disk command, in both directions. On a PC-1401 or PC-1402 only printing
 works: `LLIST`, or `LPRINT` in a program. "ABORTED after 0 bits" means that
 it didn't see ACK go high (Specification, H1).
 
@@ -55,6 +58,6 @@ pull-down only where it finds one. Unplug the Sharp for this.
 ## The logic's own test
 
 ```
-c++ -std=c++20 -Wall -Wextra -Ifirmware/port11 firmware/bringup/port_test.cpp firmware/port11/Port11/Ce1*Wire.cpp -o firmware/bringup/build/port_test
+c++ -std=c++20 -Wall -Wextra -Ifirmware/port11 firmware/bringup/port_test.cpp firmware/port11/Port11/*.cpp -o firmware/bringup/build/port_test
 firmware/bringup/build/port_test
 ```

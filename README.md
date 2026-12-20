@@ -6,7 +6,7 @@ without a driver. [Sharp-Data-Exchange](https://github.com/tinue/Sharp-Data-Exch
 the files.
 
 **State: the breadboard prototype of v1 is built. It takes what a PC-1403 and a PC-1402 print,
-and receives the PC-1403's disk commands, without answering them yet. The firmware so far is only a test of the board.**
+and a PC-1403 lists, loads and saves files on a test disk in the Pico's memory. Nothing reaches the computer yet. The firmware so far is only a test of the board.**
 
 | File | Content |
 |---|---|
@@ -14,6 +14,6 @@ and receives the PC-1403's disk commands, without answering them yet. The firmwa
 | [hardware/schematic.svg](hardware/schematic.svg) | the schematic: a Raspberry Pi Pico H (RP2040) and two SN74AHCT125N |
 | [hardware/breadboard.svg](hardware/breadboard.svg) | the same circuit on one breadboard, laid out for the fewest pieces to plug in |
 | [hardware/Wiring.md](hardware/Wiring.md) | parts, the wiring pin by pin, and every hole on the breadboard |
-| [firmware/bringup](firmware/bringup/README.md) | a test firmware for the breadboard: every line by hand, the Sharp's device select, what it prints, and its disk commands |
+| [firmware/bringup](firmware/bringup/README.md) | a test firmware for the breadboard: every line by hand, the Sharp's device select, what it prints, and a disk in memory |
 | `firmware/port11/` | the port code shared with Calc-U-1403, a pinned copy fetched by `firmware/port11.sh`. Not edited here: see [Code-Sharing.md](Code-Sharing.md) |
 | `hardware/schematic.py` | the design itself: checks the circuit and writes the three files above (`uv run --no-project hardware/schematic.py`) |

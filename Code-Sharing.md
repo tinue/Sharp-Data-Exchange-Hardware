@@ -67,6 +67,9 @@ about 100 of the Pico's 264 KB, and a long data file wouldn't fit at all.
 - `sde` sets the number of drives with a new message, `DRIVES` (specification, §6.3). One folder is one drive; a
   folder and a floppy image are two. Calc-U sets one while its Y: has no disk, so it behaves as today.
 
+**To add with step 4:** `Ce140fWire` should say when a nibble is to be on the data lines. Real outputs must be switched
+on and off, and a nibble 0 looks like none. Until then `firmware/bringup/port.hpp` works it out from ACK and BUSY.
+
 ## The alternatives
 
 | Way | Why not |

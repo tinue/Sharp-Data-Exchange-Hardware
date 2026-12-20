@@ -10,7 +10,8 @@ pico_sdk_init()
 
 # The shared port code: the pinned copy, or a Calc-U checkout's port11 folder.
 set(PORT11_DIR "${CMAKE_CURRENT_LIST_DIR}/../port11" CACHE PATH "Folder that holds Port11/")
-add_executable(bringup main.cpp ${PORT11_DIR}/Port11/Ce126pWire.cpp ${PORT11_DIR}/Port11/Ce140fWire.cpp)
+add_executable(bringup main.cpp ${PORT11_DIR}/Port11/Ce126pWire.cpp ${PORT11_DIR}/Port11/Ce140fWire.cpp
+    ${PORT11_DIR}/Port11/Ce140fDrive.cpp)
 target_include_directories(bringup PRIVATE ${PORT11_DIR})
 target_compile_options(bringup PRIVATE -Wall -Wextra)
 # From RAM: code that comes from the flash for the first time delays ACK, by 71 us as measured.
