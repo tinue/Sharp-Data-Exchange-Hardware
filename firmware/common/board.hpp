@@ -34,6 +34,10 @@ inline void setUpPortPins(bool pullDown) {
         gpio_put(pin, false);
         gpio_set_dir(pin, GPIO_OUT);
     }
+    // The breadboard's measuring wires go from DOUT's and XOUT's inputs to GP26 and GP27.
+    // Their pull-downs, on after a reset, would load the dividers: the Sharp's 1 bits get lost.
+    gpio_disable_pulls(26);
+    gpio_disable_pulls(27);
     for (uint pin = 0; pin < 30; ++pin) {
         if (!(kInputMask >> pin & 1)) continue;
         gpio_init(pin);

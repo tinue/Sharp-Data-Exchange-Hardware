@@ -98,7 +98,7 @@ to a rail.
 | Debug UART: TX, RX | 0, 1 |
 | Never used (§8.3, E5) | 15 |
 
-At rest: ACK low, XIN low, nibble released, GP19 to GP22 inputs, all internal pull-downs of the inputs off. The firmware drives the nibble only while it sends a
+At rest: ACK low, XIN low, nibble released, GP19 to GP22 inputs, all internal pull-downs of the inputs off, also those of GP26 and GP27 (the measuring wires). The firmware drives the nibble only while it sends a
 byte to the Sharp:
 
 1. To send: set the four pins' levels, make them outputs, then GP28 low.

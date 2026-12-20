@@ -83,6 +83,7 @@ int main() {
     static std::uint32_t stack[2048];
     multicore_launch_core1_with_stack(portCore, stack, sizeof stack);
 
+    printf("interface firmware %u.%u.%u\n", Interface::kFirmware[0], Interface::kFirmware[1], Interface::kFirmware[2]);
     std::uint32_t lostShown = 0;
     for (;;) {
         tud_task();
