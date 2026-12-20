@@ -5,7 +5,7 @@ disk drive and a CE-126P printer and cassette interface. To the computer it is a
 without a driver. [Sharp-Data-Exchange](https://github.com/tinue/Sharp-Data-Exchange) (`sde` and its GUI) supplies
 the files.
 
-**State: the breadboard prototype of v1 is built, and it takes a PC-1403's device select. The firmware so far is only a
+**State: the breadboard prototype of v1 is built, and it takes the device select of a PC-1403 and a PC-1402. The firmware so far is only a
 test of the board.**
 
 | File | Content |

@@ -1,6 +1,6 @@
 # Sharp 11-pin port to USB: specification, v1
 
-Status: 2026-12-20. The breadboard is built and takes a PC-1403's device select. Open points are in §10.
+Status: 2026-12-20. The breadboard is built and takes the device select of a PC-1403 and a PC-1402. Open points are in §10.
 
 Marks: **[ROM]** and **[HW]** facts come from the documents below. **[DS]** is a chip's datasheet. **[Choice]** is
 decided here. **[Assumed]** must be checked on hardware.
@@ -71,7 +71,8 @@ to a rail.
 - **Don't connect a Sharp with more than 6.0 V between pins 3 and 2.** It gives the Pico up to 3.74 V, and 3.8 V is the
   absolute maximum [DS]. The three at hand have 5.5 to 5.72 V at rest [HW], at most 3.57 V at the Pico. A high is read
   safely from 3.7 V up. A PC-1403 with 5.1 V at rest gives only 3.8 to 3.9 V on DOUT during a select, with a load of
-  57 kΩ as with 202 kΩ. The Pico then gets 2.19 V on DOUT and 2.55 V on XOUT [HW].
+  57 kΩ as with 202 kΩ. The Pico then gets 2.19 V on DOUT and 2.55 V on XOUT. A PC-1402 with 5.7 V
+  gives it 3.0 V or more on both, and never more than 3.25 V [HW].
 - An input loads a line with about 56 kΩ, four times as much as the real CE-140F's 220 kΩ, and pulls it low when nobody
   drives it (H2).
 - **Sharp's "GND" (pin 2) is the positive rail. It stays open. Ground is pin 3.** A connection between pins 2 and 3
@@ -387,8 +388,8 @@ Each step ends with a test that must pass before the next.
 
 | # | Question | Until then |
 |---|---|---|
-| H1 | What level does the Sharp need on ACK, XIN and the data lines? No source gives it; the buffer gives 5.17 V [HW] | a PC-1403 with 5.1 V accepts it on ACK [HW]. XIN and the data lines, and a Sharp with fresh batteries, are still to be tried. If it isn't enough, transistors that switch pin 2 to the line, as in the real CE-140F |
-| H2 | How strong are the Sharp's outputs? On a PC-1403 with 5.1 V at rest DOUT falls to 3.8 V during a select and XOUT to about 4.25 V, whatever the load; this is enough | measure DOUT at the Pico on the other models too, during a select: at least 2.0 V |
+| H1 | What level does the Sharp need on ACK, XIN and the data lines? No source gives it; the buffer gives 5.17 V [HW] | a PC-1403 with 5.1 V and a PC-1402 with 5.7 V accept it on ACK [HW]. XIN and the data lines are still to be tried. If it isn't enough, transistors that switch pin 2 to the line, as in the real CE-140F |
+| H2 | How strong are the Sharp's outputs? On a PC-1403 with 5.1 V at rest DOUT falls to 3.8 V during a select and XOUT to about 4.25 V, whatever the load; this is enough. A PC-1402 with 5.7 V has ample margin | measure DOUT at the Pico on a PC-1360 too, during a select: at least 2.0 V |
 | H3 | A name for the device. It is what the sound settings and `sde config` show | "Sharp Pocket Interface" |
 | H4 | A USB vendor and product ID | a test ID; before others build it, one from [pid.codes](https://pid.codes) |
 | H5 | The connector: 2.5 mm pitch, 11 pins | 2.54 mm pins are off by 0.2 mm at each end if centred. Try |
