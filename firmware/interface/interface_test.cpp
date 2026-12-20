@@ -262,6 +262,20 @@ static void testDrive() {
         s.hello();   // another program: one drive, nothing served
         CHECK(!s.drive.hasDisk() && s.request(usb::kServe, {1, 1}) == usb::kNoDisk);
     }
+    {   // The lamp: from an access until three seconds after the last one.
+        Served s;
+        constexpr std::uint64_t second = 1'000'000;
+        s.frame({0x1D, 0x01});   // without a disk
+        CHECK(!s.drive.motorOn(0));
+        s.request(usb::kServe, {0, 1});
+        CHECK(!s.drive.motorOn(10 * second));
+        s.frame({0x1D, 0x01});
+        CHECK(s.drive.motorOn(20 * second) && s.drive.motorOn(23 * second - 1) && !s.drive.motorOn(23 * second));
+        s.frame({0x1D, 0x01});
+        CHECK(s.drive.motorOn(30 * second));
+        s.frame({0x1D, 0x01});
+        CHECK(s.drive.motorOn(32 * second) && s.drive.motorOn(34 * second) && !s.drive.motorOn(35 * second));
+    }
     {   // FILES over several LISTs, wildcards, the attribute; KILL, NAME, SET.
         Served s;
         s.request(usb::kServe, {0, 1});
@@ -447,7 +461,7 @@ int main(int, char** argv) {
         CHECK(p.got.empty());
         p.send(usb::kHello, 5, {1});
         CHECK(p.got.size() == 1 && p.got[0].type == 0x81 && p.got[0].id == 5);
-        CHECK(p.got[0].body == (Bytes{0, 1, 0, 2, 0, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8}));
+        CHECK(p.got[0].body == (Bytes{0, 1, 0, 2, 1, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8}));
         p.send(0x22, 6, {});
         CHECK(p.got.size() == 2 && p.got[1].type == 0xA2 && p.got[1].id == 6 && p.got[1].body == Bytes{0x19});
         p.send(usb::kUpdate, 7, {'N', 'O', 'N', 'E'});

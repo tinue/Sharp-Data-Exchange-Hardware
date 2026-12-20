@@ -19,8 +19,19 @@ public:
         for (Interface::Order o; program_.nextOrder(o);) program_.done(o, carryOut(o));
     }
     bool hasDisk() const { return served_[0] || served_[1]; }
+    // Whether the motor of a CE-140F would run now, which is when its busy lamp is lit: from an
+    // access to a disk until three seconds after the last one (service manual, busy lamp control).
+    bool motorOn(std::uint64_t now) {
+        if (const std::uint64_t uses = drive_.uses(0) + drive_.uses(1); uses != uses_) {
+            uses_ = uses;
+            motorUntil_ = now + kMotorRunsOn;
+        }
+        return now < motorUntil_;
+    }
 
 private:
+    static constexpr std::uint64_t kMotorRunsOn = 3'000'000;
+
     std::uint8_t carryOut(const Interface::Order& o) {
         switch (o.kind) {
         case Interface::Order::Kind::TakeAllOut:
@@ -56,4 +67,5 @@ private:
     c1403::Ce140fDrive drive_;
     int drives_ = 1;
     bool served_[2] = {false, false};
+    std::uint64_t uses_ = 0, motorUntil_ = 0;
 };

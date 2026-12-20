@@ -85,6 +85,6 @@ nibble 0 looks like none.
 | 2, done | here | the script and the pinned copy; the test firmware uses it instead of its own `select.hpp` and `printer.hpp` | `LPRINT` and `LLIST` work as today, on the PC-1402 and the PC-1403 |
 | 3, printer done | here | the real firmware: USB serial with the frames of §6, the printer first | the printed text arrives in `sde` |
 | 4, done | Calc-U | steps 4 and 5 | its tests pass; new ones for the pieces and for one and two drives |
-| 5, written, not yet tried on a Sharp | here, `sde` | the drive over USB | step 5 of the specification's §9 |
+| 5, works on a PC-1403 | here, `sde` | the drive over USB | step 5 of the specification's §9 |
 
 USB sound (§7) is independent of all this and can be tried at any time.

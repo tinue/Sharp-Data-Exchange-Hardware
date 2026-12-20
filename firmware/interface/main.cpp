@@ -65,6 +65,7 @@ void portCore() {
 
 struct Serial final : Interface::Out {
     Interface* interface = nullptr;
+    Drive* drive = nullptr;
     // The turn of the Sharp's command under way, which a later turn ends.
     bool forSharp = false;
     std::uint32_t turn = 0;
@@ -86,6 +87,13 @@ struct Serial final : Interface::Out {
         while (interface->ready() && tud_cdc_available()) interface->received(static_cast<std::uint8_t>(tud_cdc_read_char()));
         printerFull = interface->full();
         interface->poll(time_us_64());
+        showLamp();
+    }
+    // With a disk the LED is the busy lamp of a CE-140F. Without one it is on while a program
+    // listens, and else blinks shortly every two seconds: the firmware runs.
+    void showLamp() {
+        const bool idle = !drive->hasDisk() && (interface->listening() || time_us_32() % 2'000'000 < 50'000);
+        gpio_put(PICO_DEFAULT_LED_PIN, drive->motorOn(time_us_64()) || idle);
     }
 };
 
@@ -144,6 +152,7 @@ int main() {
     static Drive drive(
         interface, [](const std::vector<std::uint8_t>& bytes) { answerSharp(serial.turn, bytes); },
         [](const std::string& line, std::uint8_t) { printf("%s\n", line.c_str()); });
+    serial.drive = &drive;
     tusb_init();
     static std::uint32_t stack[2048];
     multicore_launch_core1_with_stack(portCore, stack, sizeof stack);
@@ -168,8 +177,6 @@ int main() {
             lostShown = lost;
             printf("%lu events lost\n", static_cast<unsigned long>(lostShown));
         }
-        // On: a program listens or serves a disk. A short blink every two seconds: the firmware runs.
-        gpio_put(PICO_DEFAULT_LED_PIN, interface.listening() || drive.hasDisk() || time_us_32() % 2'000'000 < 50'000);
         if (interface.updateWanted()) startUpdate();
     }
 }

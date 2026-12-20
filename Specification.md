@@ -240,6 +240,9 @@ The device chooses the *handle*, 2 bytes, with `OPEN` and `CREATE`; it belongs t
 `CREATE`: data = 1 is a data file from `OPEN`, 0 a `SAVE` or `COPY`; §6.2 needs this. keep is how many bytes of the old
 content the new file starts with (`APPEND`), and `WRITE` goes on from there.
 
+After a `LOAD`, `CLOSE` comes only with the Sharp's next command, because nothing on the port marks the end of a `LOAD`. The
+program counts a `put` as done when the last byte is read and the device has been quiet for 1.5 s.
+
 `CLOSE` also comes after a `COMMIT` and for a handle whose `OPEN` failed; it is never an error.
 
 The program's side, in `sde`:
@@ -378,7 +381,7 @@ Their rules stay, so that an older Pico works too.
 | Build | `PICO_BOARD=pico` |
 | Arithmetic | the RP2040 has no floating-point unit: sound is calculated with integers |
 | GP23 | stays low, its default: the voltage regulator's normal setting |
-| GP25 | the LED, free to use |
+| GP25 | the LED: the busy lamp of the CE-140F while a disk is served, until 3 s after the last access |
 | GP26 to GP29 | unlike the others they have a diode to 3.3 V [DS], so none of them may be an input from the Sharp |
 | A Pico 2 or Pico 2 W with stepping A2 | **doesn't work in this circuit**: erratum E9 needs 8.2 kΩ or less to ground at each input |
 

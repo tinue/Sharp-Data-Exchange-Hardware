@@ -13,8 +13,11 @@ picotool load -x firmware/interface/build/interface.uf2
 For the load, hold BOOTSEL while plugging in USB. Without the button: `uv run --with pyserial firmware/interface/update.py`
 restarts a running interface so that `picotool` finds it.
 
-The LED blinks once every two seconds, and stays on while a program listens. The debug probe's serial port shows a log
-(115200 baud): each select, and what went wrong.
+With a disk in the drive, the LED is the CE-140F's busy lamp: lit from an access until three seconds after the last one,
+as long as the real drive's motor runs. Without a disk it blinks once every two seconds, and stays on while a program
+listens.
+
+The debug probe's serial port shows a log (115200 baud): each select, and what went wrong.
 
 | File | Content |
 |---|---|

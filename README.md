@@ -6,8 +6,8 @@ without a driver. [Sharp-Data-Exchange](https://github.com/tinue/Sharp-Data-Exch
 the files.
 
 **State: the breadboard prototype of v1 is built. What a PC-1403 and a PC-1402 print appears
-on the computer with `sde printer`. The disk drive over USB is written and passes its tests without hardware; it has not yet
-run on a Sharp. The cassette is still to come.**
+on the computer with `sde printer`. A PC-1403 loads and saves programs and data files over USB with `sde put` and `sde drive`. The
+cassette is still to come.**
 
 | File | Content |
 |---|---|
@@ -21,3 +21,5 @@ run on a Sharp. The cassette is still to come.**
 | `protocol/frames.txt` | example messages, which the firmware and `sde` are both tested with |
 | `firmware/port11/` | the port code shared with Calc-U-1403, a pinned copy fetched by `firmware/port11.sh`. Not edited here: see [Code-Sharing.md](Code-Sharing.md) |
 | `hardware/schematic.py` | the design itself: checks the circuit and writes the three files above (`uv run --no-project hardware/schematic.py`) |
+| [hardware/Perfboard.md](hardware/Perfboard.md) | the same circuit to solder on a 7 x 9 cm dot board: every hole and wire, in building order. Not built yet |
+| `hardware/perfboard.py` | that board's design: checks it against the circuit and writes `Perfboard.md` and its two drawings (`uv run --no-project hardware/perfboard.py`) |
