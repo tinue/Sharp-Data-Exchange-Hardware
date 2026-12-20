@@ -1,0 +1,401 @@
+# Sharp 11-pin port to USB: specification, v1
+
+Status: 2026-12-20, a design. Nothing is built or measured. Open points are in §10.
+
+Marks: **[ROM]** and **[HW]** facts come from the documents below. **[DS]** is a chip's datasheet. **[Choice]** is
+decided here. **[Assumed]** must be checked on hardware.
+
+| Short name | Document |
+|---|---|
+| CE-140F spec | `CE-140F-Disk-Drive.md`, Calc-U, `products/calc-u-1403/docs/developer/` |
+| CE-126P spec | `CE-126P-Printer.md`, same folder |
+| Port reference | `Shared/11-Pin-Port.md`, PC-1403-Ref |
+| Tape reference | `Shared/Tape-Format.md`, PC-1403-Ref |
+
+This document doesn't repeat them. Where it differs from one of them without saying so, they win.
+
+## 1. What it is
+
+| The Sharp sees | The computer sees | Carries |
+|---|---|---|
+| CE-140F, drive X: | USB serial port (CDC) | files, as requests from the device to `sde` (§6) |
+| CE-126P printer | the same serial port | the printer's own codes |
+| CE-126P cassette interface | USB sound card (§7) | the tape's sound, both ways |
+
+| Sharp | Drive | Printer | Cassette |
+|---|---|---|---|
+| PC-1403, PC-1403H, PC-1360 | yes | yes | yes |
+| PC-1401, PC-1402 | no: their port lacks IO1 and IO2 | yes | yes |
+| PC-1421 | no | should work like the PC-1401 [Assumed] | same |
+| PC-1245 to PC-1262 | – | not in v1: they select by SEL1 and SEL2 | not in v1 |
+
+## 2. Who does what
+
+| Task | Firmware | `sde` / GUI |
+|---|---|---|
+| Select, handshakes, time-outs, BRK | yes | – |
+| Disk commands, sums, `INPUT#` items, the closing 1A | yes | – |
+| Names, files, replacing, the folder | – | yes |
+| Converting: tokenizing, text, `.asm`, or not at all | never | yes |
+| Printer codes to text and paper | – | yes |
+| Tape: pulses to samples and back | yes | – |
+| Tape: files to sound and back | – | yes |
+
+Two rules follow from this:
+
+- **The firmware never looks inside a file.** It doesn't know whether `sde` converted it. It handles only what a real
+  CE-140F does with the bytes (CE-140F spec, §5).
+- **The drive logic asks a file store, not USB.** In v1 the store is `sde`. In v2 an SD card is a second store with
+  the same operations (§6.4), and the drive logic stays as it is.
+
+## 3. Hardware
+
+A prototype on a breadboard. It is the only design for now; a board comes after it works.
+[Schematic](hardware/schematic.svg), [breadboard](hardware/breadboard.svg), [parts and wiring, pin by pin](hardware/Wiring.md).
+
+| Part | Why |
+|---|---|
+| Raspberry Pi Pico H, RP2040 stepping B2 | USB device with the transfer type sound needs, 264 KB RAM, headers and a socket for the debug probe. Its inputs don't have the RP2350's erratum E9, so they need no buffers |
+| SN74AHCT125N, U2 and U3, at 5 V | raise the outputs from 3.3 V to 5 V. AHCT reads high from 2.0 V [DS]. U2 has ACK, DIN, IO2 and IO1; U3 has XIN and DOUT, and two spare gates. The four data lines can be released together |
+| 47 kΩ before each input | with the Pico's internal pull-down, 50 to 80 kΩ [DS], it divides the Sharp's high to what the Pico allows |
+| 2.2 kΩ in each output to the Sharp | limits the current to under 3 mA if both sides drive a line, as after a BRK |
+
+[Choice] The breadboard is laid out for the fewest pieces to plug in: 14 resistors and capacitors and 24 wires, 12 of them short ones to a rail. A
+circuit board can choose differently, for example real resistors instead of the internal pull-downs.
+
+- **One Pico pin serves each data line in both directions.** It is wired to the buffer's input, and through 47 kΩ to
+  its output. §4.1 has the order in which the firmware must switch.
+- **The internal pull-downs of all six inputs must stay on.** They are on after reset [DS]. Without them an input gets
+  the Sharp's full voltage through 47 kΩ.
+- **Don't connect a Sharp with more than 6.0 V between pins 3 and 2.** The three at hand have 5.5 to 5.72 V [HW], which gives
+  the Pico 2.8 to 3.6 V. At 6.0 V it can be 3.78 V, and 3.8 V is the absolute maximum [DS]. From 4.0 V up a high is
+  read safely.
+- An input loads a line with 97 to 129 kΩ, about twice as much as the real CE-140F's 220 kΩ, and pulls it low when nobody
+  drives it (H2).
+- **Sharp's "GND" (pin 2) is the positive rail. It stays open. Ground is pin 3.** A connection between pins 2 and 3
+  through the computer's USB ground would short the Sharp's batteries.
+- The interface must be alone on the port: it drives ACK low as well as high, so a CE-126P or CE-140F beside it
+  would collide with it.
+- It takes its power from USB, never from the Sharp.
+- Don't leave it plugged into the Sharp without USB for long. Lines the Sharp drives high then feed up to about 2 mA
+  each into the unpowered chips.
+- The 47 kΩ make the edges slow. The Pico's inputs have Schmitt triggers, which must stay on. **The firmware ignores
+  changes shorter than 2 µs** on all inputs.
+
+## 4. Firmware: the port
+
+### 4.1 Pins
+
+| Lines | GPIO |
+|---|---|
+| In: BUSY, XOUT | 14, 18 |
+| In and out: IO1, IO2, DOUT, DIN = nibble bits 0–3 | 19–22 |
+| Out: release the nibble (1 = released) | 28 |
+| Out: ACK, XIN | 12, 13 |
+| Debug UART: TX, RX | 0, 1 |
+| Never used (§8.3, E5) | 15 |
+
+At rest: ACK low, XIN low, nibble released, GP19 to GP22 inputs. The firmware drives the nibble only while it sends a
+byte to the Sharp:
+
+1. To send: set the four pins' levels, make them outputs, then GP28 low.
+2. To release: GP28 high, then make the four pins inputs. Wait 5 µs before reading them.
+
+While it drives the nibble, the firmware can't see what is really on the lines.
+
+### 4.2 Select
+
+As in the port reference, protocol 2, with these points:
+
+1. XOUT high for 1 ms without an edge starts a select [Choice]. Tape tones change every 125 or 250 µs; a select holds
+   XOUT for about 40 ms before the Sharp looks at ACK [ROM].
+2. XOUT alone starts it. The PC-1401 leaves DOUT low, the PC-1403 raises it with XOUT [ROM].
+3. All eight bits of every code are acknowledged. At that point the code isn't known yet.
+4. The code counts when XOUT falls after the eighth bit:
+
+| Code | Answer | Then |
+|---|---|---|
+| 41 | ACK high at once for 8 ms | a disk frame (§4.3) |
+| 45 | the same | store and close all open files |
+| 0F | the same | nothing |
+| 20 | none | printer bytes (§4.4) |
+| 10 / 00 | none | cassette on / off (§7) |
+| other | none | nothing |
+
+5. **A rise of XOUT that starts a select ends whatever was under way.** The nibble is released at once, queued bytes
+   are dropped, and a file being saved is discarded (§5). The cassette stays on until code 00.
+6. Code 45 must drop ACK after its 8 ms even if `sde` doesn't respond: the Sharp waits for that without a limit [ROM].
+
+### 4.3 Disk bytes
+
+CE-140F spec, §3.3. ACK stays low 1 ms before the first byte of an answer.
+
+| Wait | Limit, then ACK low, nibble released, wait for a select [Choice] |
+|---|---|
+| inside a byte | 3 s |
+| between two bytes of a frame | 12 s |
+
+### 4.4 Printer bytes
+
+CE-126P spec, §1. The firmware collects the codes and sends them on at each 0D, and at the latest after 100 ms.
+
+**The printer is always there** [Choice]. On the PC-1401 a missing printer shows only at the start of the select,
+before the code is known, so a device that is present can't refuse it. With no program listening, the last 32 KB are
+kept in RAM and sent when one starts. If older lines were dropped, the message says how many bytes.
+
+It prints as fast as the Sharp sends, without the real printer's 1.25 s a line. If the buffer to USB is full, ACK
+stays high after a byte, and the Sharp waits as for a busy printer.
+
+## 5. Firmware: the drive
+
+CE-140F spec, §4 and §5, complete, with these points:
+
+| Point | v1 |
+|---|---|
+| The drive | always answers while the interface has power. Without a store, commands get 15, "no disk", at once |
+| X: | the folder `sde` serves |
+| Y: | 15. The protocol has room for it |
+| `INIT` | 1A, refused |
+| `OPEN … FOR INPUT` | the file as it was at `OPEN`. Later changes on the computer don't show |
+| `OPEN … FOR OUTPUT` / `APPEND` | written to a new file, which replaces the old one at `CLOSE`. `APPEND` starts with the old content |
+| `SAVE` | the same. The last status is sent only after `COMMIT` (§6.4) succeeded |
+| BRK during a `SAVE` | the new file is discarded, the old one stays |
+| BRK otherwise | files opened with `OPEN` stay open |
+| `COPY` within X: | done by the firmware with read and write requests |
+| `FILES` | the list as it was at command 05 |
+| `DSKF` | the store's free space, at most FFFFFF |
+| No answer from `sde` within 8 s | 1D. The Sharp gives up after about 10 s |
+
+Status codes are those of the CE-140F spec, §4.2. `sde` uses the same codes, and the firmware passes them on.
+
+## 6. USB serial: the protocol
+
+### 6.1 Frames
+
+```
+COBS( type:1  id:2  body:0…512  crc:2 )  00
+```
+
+- Numbers are little-endian. The CRC is CRC-16/CCITT-FALSE over type, id and body.
+- A byte 00 always ends a frame, so either side finds the next frame after a disturbance.
+- A reply has the request's id, its type plus 80, and a body that starts with a status: 00 is success. After another
+  status nothing follows.
+- Each side counts its own ids. A reply whose id nobody waits for is ignored. This is how an answer that comes after a
+  BRK gets lost safely.
+- A frame with a wrong CRC is dropped; the time-out handles the rest. An unknown type gets status 19.
+
+### 6.2 Connection
+
+- The program opens the port (DTR on) and sends `HELLO`. Without it the device sends nothing.
+- `HELLO` starts afresh: serving is off, handles are gone, unfinished files are discarded.
+- Serving ends at `SERVE` off, when the port closes (DTR off) or when USB goes to sleep.
+- At `SERVE` off the device first commits its open data files, as a real disk change would. If the port just vanished,
+  `sde` does the same with the files it holds from `OPEN … FOR OUTPUT`, and discards an unfinished `SAVE`.
+- The protocol version is one number. It goes up with every incompatible change. `sde` refuses a newer one and offers
+  the firmware update for an older one.
+
+### 6.3 From the program
+
+| Type | Name | Body | Reply after the status |
+|---|---|---|---|
+| 01 | `HELLO` | protocol version:1 | protocol version:1, firmware version:3, hardware version:1, stores:1 (bit 0 USB, bit 1 card), serial number:8 |
+| 02 | `SERVE` | drive:1 (0 X:, 1 Y:), on:1 | – |
+| 03 | `LISTEN` | events:1 (bit 0 printer, bit 1 cassette, bit 2 drive activity, bit 3 log) | – |
+| 04 | `UPDATE` | `55 50 44 54` | –; the device then restarts as the Pico's USB drive for a `.uf2` |
+
+### 6.4 From the device: the file store
+
+A *name* is 11 bytes, 8 + 3, space-padded, in the Sharp's codes. *attr* bit 0 is P, protected.
+
+| Type | Name | Body | Reply after the status |
+|---|---|---|---|
+| 20 | `LIST` | drive:1, first:1 | total:1, then as many entries as fit: name:11, attr:1. first = 0 takes a new list |
+| 21 | `OPEN` | drive:1, name:11 | handle:1, size:4, attr:1 |
+| 22 | `READ` | handle:1, offset:4, length:2 | the bytes; fewer only at the end. length is at most 511, so that the reply fits a frame |
+| 23 | `CREATE` | drive:1, name:11, flags:1 | handle:1, size:4 |
+| 24 | `WRITE` | handle:1, offset:4, bytes | –; at most 507 bytes fit |
+| 25 | `COMMIT` | handle:1 | –; the file is now in place under its name |
+| 26 | `CLOSE` | handle:1 | –; a file from `CREATE` is discarded |
+| 27 | `DELETE` | drive:1, name:11 | – |
+| 28 | `RENAME` | drive:1, old:11, new:11 | – |
+| 29 | `PROTECT` | drive:1, name:11, on:1 | – |
+| 2A | `FREE` | drive:1 | bytes:4 |
+
+`CREATE` flags: bit 0, start with the old content (`APPEND`; 10 if there is none). Bit 1, it is a data file from
+`OPEN`, not a `SAVE`; §6.2 needs this.
+
+The program's side:
+
+- **`OPEN` returns the finished size**, because the Sharp asks for it before the first byte. A file that is to be
+  converted is converted completely here. If that fails, the reply is 1D and the GUI shows the reason.
+- **`COMMIT` is the moment to convert back.** Until then the folder is unchanged.
+- The firmware applies wildcards and puts in no more than 255 names. The program lists only names that fit 8.3.
+- The program checks what only it can know: protected files (12), existing names (11), a full disk (13).
+
+### 6.5 From the device: events
+
+No reply. Sent only if asked for with `LISTEN`.
+
+| Type | Name | Body |
+|---|---|---|
+| 40 | `PRINT` | dropped:4 (bytes lost before these), then the codes as the Sharp sent them, with 0D, 0E, 0F |
+| 41 | `CASSETTE` | on:1 |
+| 42 | `DRIVE` | command:1, status:1, name:11 or empty |
+| 43 | `LOG` | level:1, UTF-8 text |
+
+### 6.6 Example
+
+`LOAD "X:T1"` of a 231-byte file. The drive answers the first two disk frames from this:
+
+```
+device   21 OPEN   X, "T1      BAS"
+sde      A1        00, handle 1, size 231, attr 0
+device   22 READ   1, offset 0, 256
+sde      A2        00, 231 bytes
+         …         the Sharp loads
+device   26 CLOSE  1
+sde      A6        00
+```
+
+## 7. USB sound: the cassette
+
+### 7.1 The sound card
+
+| Item | Value |
+|---|---|
+| Class | USB Audio 2.0, in one device with the serial port. macOS, Linux and Windows (10 from version 1703) have the driver. Not 1.0: the TinyUSB 0.18 in the SDK doesn't have it |
+| Format | 48 000 Hz, 16 bit, mono, one output and one input |
+| Controls | none: no volume and no mute that could be set wrong |
+| Clock | the device's own. It steers the computer through the feedback endpoint, so its buffer neither runs dry nor overflows |
+
+Half a wave is 6 samples at 4 kHz and 12 at 2 kHz. `sde` already uses any sound card by its name and at its own rate.
+
+### 7.2 CLOAD: computer to Sharp
+
+- Samples become a level: high above +5 % of full scale, low below −5 %, unchanged between.
+- The time of an edge is interpolated between the two samples around zero, and output with a fixed delay of about
+  10 ms.
+- **XIN moves only while the cassette is on** (after select 10, until 00). Otherwise sounds of the computer are
+  discarded. XIN goes low after 5 ms without an edge.
+- While sound is playing, the input to the computer is silent: the Sharp repeats the tape on XOUT.
+
+### 7.3 CSAVE: Sharp to computer
+
+- A sample is the share of its 20.8 µs during which XOUT was high, scaled to ±50 %. This keeps the edges' times, which
+  `sde` interpolates.
+- It is recorded only while the cassette is on and no select is under way. After 5 ms without an edge the samples are
+  zero.
+
+### 7.4 What `sde` can add
+
+The existing `put` and `get` should work as they are, with `audio.output` and `audio.input` set once. With `CASSETTE`
+events `sde` can do more:
+
+- choose this sound card by itself when the interface is connected
+- start playing when the Sharp starts to listen, and stop recording when it is finished
+
+The event doesn't say whether the Sharp reads or writes. Put or Get in the GUI decides that.
+
+## 8. Software
+
+### 8.1 Structure
+
+The firmware is C++ on Raspberry Pi's Pico SDK, with the TinyUSB that comes with it. The SDK version is pinned; 2.3.1
+is the current one.
+
+| Part | Language | Content | From |
+|---|---|---|---|
+| Port: select and bytes | C++ | §4.2 to §4.4 | Calc-U-1403: `Port11Select`, `Ce140fWire`, the select and data part of `Ce126p` |
+| Drive | C++ | §5: frames, open files, `INPUT#` items | Calc-U-1403: `Ce140fDrive` |
+| File store | C++ | an interface with §6.4's operations; in v1 one implementation, over USB | new; takes the place of `Ce140fVolume` |
+| Messages | C++ | §6: frames and messages | new |
+| Tape | C++ and PIO | §7 | new |
+| Messages, store over a folder, conversion, printer text | Rust | the computer's side | new, in `sharpdx-io` |
+
+- **Why C++ and not Rust:** Calc-U-1403's drive is C++, uses the standard library only, and is tested against the real
+  ROM. `sde` needs no drive logic, so a Rust firmware would share only the messages with it.
+- **The messages exist twice,** in C++ and in Rust. One file of test frames, with their bytes, is checked by both.
+- The drive and the messages build and run their tests on the computer, without a Pico.
+- The port runs on one core, USB on the other. PIO times the edges of XOUT and XIN, so USB can't disturb them.
+
+### 8.2 What changes in Calc-U's code
+
+| Point | In Calc-U-1403 | Here |
+|---|---|---|
+| Time | the emulated board's cycles, 256 000 a second | the Pico's microsecond timer |
+| Lines | a call for each change of a line | the same calls, made from the GPIOs after the 2 µs filter |
+| Files | read and written whole, at once | requests to `sde`, which take time. A select (BRK) must still be seen while one runs, and ends the wait |
+| Memory | each open file whole in memory | in pieces through `READ` and `WRITE`: 264 KB don't hold six large files |
+| `SAVE` after a BRK | – | `CLOSE` discards the new file (§5) |
+| Printer | 1.25 s a line | no wait (§4.4) |
+| Y: | X:'s disk when empty | 15 (§5) |
+| Log | names through Calc-U's `files/HostFolder.hpp` | a small function of its own; the header isn't needed |
+
+Every rule of the Sharp's protocol stays as it is there. A fault found in one is fixed in both.
+
+### 8.3 Rules from the RP2040's errata
+
+From the data sheet's appendix B. The prototype has stepping B2, so E5 and E2 don't concern it.
+Their rules stay, so that an older Pico works too.
+
+| Erratum | Stepping | Rule |
+|---|---|---|
+| E5, USB doesn't connect beside a busy device on the same hub | B0, B1 | build with `PICO_RP2040_USB_DEVICE_ENUMERATION_FIX=1`. The fix takes over GP15 for a moment, so GP15 stays free |
+| E2, aborting a USB endpoint blocks all of them | B0, B1 | don't use the abort bits |
+| E16, USB events get lost | all | the system clock stays at 125 MHz while USB is in use, never below 53 MHz |
+| E15, USB hangs on a Raspberry Pi 4 or 400 as the computer | all | a current Pi 4 firmware (data sheet, B.5.5) |
+| E13, an aborted DMA channel reports that it is finished | all | turn its interrupt off first, wait for BUSY, then clear the interrupt |
+
+### 8.4 The board: Pico H
+
+[Choice] The prototype uses an original Pico, because its inputs need no buffer chips, as a Pico H for its headers and debug socket.
+
+| Point | Rule |
+|---|---|
+| Build | `PICO_BOARD=pico` |
+| Arithmetic | the RP2040 has no floating-point unit: sound is calculated with integers |
+| GP23 | stays low, its default: the voltage regulator's normal setting |
+| GP25 | the LED, free to use |
+| GP26 to GP29 | unlike the others they have a diode to 3.3 V [DS], so none of them may be an input from the Sharp |
+| A Pico 2 or Pico 2 W with stepping A2 | **doesn't work in this circuit**: erratum E9 needs 8.2 kΩ or less to ground at each input |
+
+**Debugging.** A debug probe in the DEBUG socket (SWD) loads the firmware and sets breakpoints, without BOOTSEL. Text
+output goes to the UART on GP0 and GP1, not to USB: the USB serial port carries only the frames of §6.
+
+- The debug build writes its log to the UART. `LOG` events (§6.5) stay available without a probe.
+- The log must never block the port's core: its text goes through a buffer, and what doesn't fit is dropped and counted.
+- A breakpoint stops the handshake. The Sharp then runs into its time-out, and USB may disconnect. For timing, use the
+  log, not breakpoints.
+
+## 9. Building it, in this order
+
+Each step ends with a test that must pass before the next.
+
+| Step | Build | Passes when |
+|---|---|---|
+| 0 | measure the Sharp, with fresh and with used batteries | pin 2 to pin 3, and BUSY and XOUT high, are between 4.0 V and 6.0 V. Their high is within 0.5 V of pin 2, also with 100 kΩ from the line to pin 3. Pin 2 to pin 3 is done: 5.5 to 5.72 V on three models |
+| 1 | a bare Pico H with one wire from GP13 to GP18: serial port and sound card | The probe loads the firmware and shows its log. macOS, Windows and Linux show both. Sound played comes back through the wire, and `sde` decodes it. Ten minutes of sound play without a gap on each system: they differ in how they treat the feedback endpoint |
+| 2 | the circuit without the Sharp | with a meter at J1, every data line shows a little under 5 V and 0 V as driven, and 0 V when released. Released, and with 10 kΩ from 5 V to the line, it reads high. ACK wired to BUSY and XIN wired to XOUT read back what is driven |
+| 3 | select and cassette | `CLOAD` and `CSAVE` of a 1 KB and a 16 KB program, ten times each, on a PC-1403 and a PC-1401, with today's `sde` |
+| 4 | printer | `LPRINT` and `LLIST` on both. All 256 codes arrive with the raw print program of `CE-126P.md`. Printing without a listener, then listening |
+| 5 | drive | the transcripts of the CE-140F spec (§4.5, §5.2, §7.2) as tests on the Mac, then its §8 on a PC-1403 |
+| 6 | disturbances | BRK in the middle of every command. USB unplugged during `LOAD` and `SAVE`. `sde` ended, the Mac asleep. Then a correct command works at once, and no file is damaged |
+
+## 10. Open
+
+| # | Question | Until then |
+|---|---|---|
+| H1 | What level does the Sharp need on ACK, XIN and the data lines? No source gives it. 70 % of 5.72 V would be 4.0 V; the buffer gives a little under 5 V | step 0, then try. If it isn't enough, transistors that switch pin 2 to the line, as in the real CE-140F |
+| H2 | How strong are the Sharp's outputs? The real drive loads them with 220 kΩ, this circuit with about 100 kΩ | step 0. If they are too weak: 100 kΩ in series and 100 kΩ to ground, with the internal pull-downs off |
+| H3 | A name for the device. It is what the sound settings and `sde config` show | "Sharp Pocket Interface" |
+| H4 | A USB vendor and product ID | a test ID; before others build it, one from [pid.codes](https://pid.codes) |
+| H5 | The connector: 2.5 mm pitch, 11 pins | 2.54 mm pins are off by 0.2 mm at each end if centred. Try |
+| H6 | Does macOS ever choose a newly connected sound card as its default output? | §7.2 keeps its sounds from the Sharp except during `CLOAD` |
+| H7 | The licence | GPL 3, as Sharp-Data-Exchange |
+| H8 | How does the firmware get Calc-U's drive code: a copy, or a part both repositories use? | decide before step 3, which needs its select code |
+
+## 11. v2
+
+Kept possible, not specified: an SD card as a second store, used while no computer serves; its files are served byte
+for byte. Printing to files on the card. Audio jacks for a real recorder, with its remote relay. A power supply and a
+clock chip. The Pico's pins for these are listed in [Wiring.md](hardware/Wiring.md).
