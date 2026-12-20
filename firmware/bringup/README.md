@@ -1,0 +1,57 @@
+# Bring-up firmware
+
+Tests the breadboard, first alone and then with a Sharp. It is not the start of the real firmware.
+
+## Build and load
+
+Needs the Pico SDK 2.3.1, with `PICO_SDK_PATH` set.
+
+```
+cmake -S firmware/bringup -B firmware/bringup/build -G Ninja
+cmake --build firmware/bringup/build
+picotool load -x firmware/bringup/build/bringup.uf2
+```
+
+For the first load, hold BOOTSEL while plugging in USB. Later, `picotool load -f -x …` does it without the button.
+After loading with OpenOCD through a debug probe, also run `picotool reboot -f`: OpenOCD's reset leaves core 1 stopped.
+The LED then blinks once a second. Open the console with `screen /dev/cu.usbmodem…` (leave it with Ctrl-A, K, Y)
+and type `?` for the commands.
+
+## 1. Without the Sharp
+
+Type `t`. It sets each output high alone and lists the inputs that follow. The jumpers go between the pins of the plug
+that goes into the Sharp. Change them only with USB unplugged.
+
+| Jumpers | Expected |
+|---|---|
+| none | all inputs low at rest; every output reaches "nothing" |
+| 9–4 and 6–7 | ACK -> BUSY, XIN -> XOUT, the others nothing |
+| 11–4, then 10–4, 5–4, 8–4 | IO1, IO2, DOUT, DIN -> BUSY, one at a time |
+| 9–11, then 9–10, 9–5, 9–8 | ACK -> IO1, IO2, DOUT, DIN, one at a time |
+
+An additional follower is a short or a wrong wire. The test can't measure voltages. With a meter from the line to pin 3,
+and no jumpers: `A`, `X` and `dF` must give a little under 5 V on their lines, `a`, `x`, `d0` and `r` about 0 V.
+
+## 2. With the Sharp
+
+Unplug USB, remove all jumpers, switch the Sharp off and plug in the connector, pin 1 towards the Sharp's back edge.
+Then plug in USB, type `m` (the LED blinks fast) and switch the Sharp on. Don't use `t` or the manual commands here.
+
+| On a PC-1403 | Expected |
+|---|---|
+| `LPRINT "A"` | `select 0F`, then `select 20` |
+| `FILES "X:"` | `select 41` |
+
+The Sharp then reports an error, because nothing takes the bytes after the select. "ABORTED after 0 bits" means that
+it didn't see ACK go high (Specification, H1).
+
+Lost bits (`00` for 20, `01` for 41) mean that DOUT is too low at the Pico. To measure it, wire I14 to I10 (DOUT to
+GP26) and I17 to I9 (XOUT to GP27): `s` then shows both voltages, and `e` with the monitor records them with every edge.
+`p` switches off DOUT's internal pull-down, if it finds a resistor from J10 to J13 that replaces it.
+
+## The logic's own test
+
+```
+c++ -std=c++17 -Wall -Wextra firmware/bringup/select_test.cpp -o firmware/bringup/build/select_test
+firmware/bringup/build/select_test
+```

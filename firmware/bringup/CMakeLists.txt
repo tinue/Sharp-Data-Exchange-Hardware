@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.13...3.27)
+set(PICO_BOARD pico CACHE STRING "Board type")
+include(../pico_sdk_import.cmake)
+project(bringup C CXX ASM)
+set(CMAKE_CXX_STANDARD 17)
+if (PICO_SDK_VERSION_STRING VERSION_LESS "2.3.1")
+    message(FATAL_ERROR "Pico SDK 2.3.1 or later is needed")
+endif()
+pico_sdk_init()
+
+add_executable(bringup main.cpp)
+target_compile_options(bringup PRIVATE -Wall -Wextra)
+# Specification §8.3, E5: takes over GP15 for a moment.
+target_compile_definitions(bringup PRIVATE PICO_RP2040_USB_DEVICE_ENUMERATION_FIX=1)
+target_link_libraries(bringup pico_stdlib pico_multicore pico_util hardware_adc)
+pico_enable_stdio_usb(bringup 1)
+pico_enable_stdio_uart(bringup 1)
+pico_add_extra_outputs(bringup)

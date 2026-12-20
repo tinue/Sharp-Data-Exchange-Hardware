@@ -5,7 +5,8 @@ disk drive and a CE-126P printer and cassette interface. To the computer it is a
 without a driver. [Sharp-Data-Exchange](https://github.com/tinue/Sharp-Data-Exchange) (`sde` and its GUI) supplies
 the files.
 
-**State: a breadboard prototype of v1 is designed. Nothing is built or measured yet.**
+**State: the breadboard prototype of v1 is built. Its lines work, and a PC-1403's device
+select arrives, but the input dividers need other resistors than drawn here.**
 
 | File | Content |
 |---|---|
@@ -13,4 +14,5 @@ the files.
 | [hardware/schematic.svg](hardware/schematic.svg) | the schematic: a Raspberry Pi Pico H (RP2040) and two SN74AHCT125N |
 | [hardware/breadboard.svg](hardware/breadboard.svg) | the same circuit on one breadboard, laid out for the fewest pieces to plug in |
 | [hardware/Wiring.md](hardware/Wiring.md) | parts, the wiring pin by pin, and every hole on the breadboard |
+| [firmware/bringup](firmware/bringup/README.md) | a test firmware for the breadboard: every line by hand, and the Sharp's device select |
 | `hardware/schematic.py` | the design itself: checks the circuit and writes the three files above (`uv run --no-project hardware/schematic.py`) |

@@ -1,6 +1,7 @@
 # Sharp 11-pin port to USB: specification, v1
 
-Status: 2026-12-20, a design. Nothing is built or measured. Open points are in §10.
+Status: 2026-12-20. The breadboard is built and takes a PC-1403's device select. The input
+dividers of §3 gave the Pico too little voltage (1.5 V) and are being changed. Open points are in §10.
 
 Marks: **[ROM]** and **[HW]** facts come from the documents below. **[DS]** is a chip's datasheet. **[Choice]** is
 decided here. **[Assumed]** must be checked on hardware.
