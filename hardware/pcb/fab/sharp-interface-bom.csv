@@ -1,0 +1,9 @@
+Item,Designator,Quantity,Value,Description,Manufacturer,Manufacturer Part Number,Package,Type
+1,"C1,C2,C4",3,100n,Capacitor 100nF 50V X7R 0603,Samsung Electro-Mechanics,CL10B104KB8NNND,C_0603_1608Metric,SMD
+2,C3,1,10u,Capacitor 10uF 10V X5R 0603,Samsung Electro-Mechanics,CL10A106KP8NNNC,C_0603_1608Metric,SMD
+3,J4,1,DM3AT-SF-PEJM5,"microSD card slot, push-push, SMD",Hirose,DM3AT-SF-PEJM5,microSD_HC_Hirose_DM3AT-SF-PEJM5,SMD
+4,"R1,R2,R3,R4,R5,R6",6,22k,Resistor 22k 1% 0603,Yageo,RC0603FR-0722KL,R_0603_1608Metric,SMD
+5,"R13,R20,R21,R22,R23,R24",6,10k,Resistor 10k 1% 0603,Yageo,RC0603FR-0710KL,R_0603_1608Metric,SMD
+6,"R14,R15,R16,R17,R18,R19",6,33k,Resistor 33k 1% 0603,Yageo,RC0603FR-0733KL,R_0603_1608Metric,SMD
+7,"R7,R8,R9,R10,R11,R12",6,2k2,Resistor 2.2k 1% 0603,Yageo,RC0603FR-072K2L,R_0603_1608Metric,SMD
+8,"U2,U3",2,SN74AHCT125D,"Quad bus buffer, 3-state, SOIC-14",Texas Instruments,SN74AHCT125DR,SOIC-14_3.9x8.7mm_P1.27mm,SMD

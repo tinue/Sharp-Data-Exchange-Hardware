@@ -65,6 +65,15 @@ MORE_PARTS = {  # value, net, net
     "R20": ("10k", "+3V3", "SD_CS"), "R21": ("10k", "+3V3", "SD_MOSI"), "R22": ("10k", "+3V3", "SD_MISO"),
     "R23": ("10k", "+3V3", "SD_DAT1"), "R24": ("10k", "+3V3", "SD_DAT2"),
 }
+NOT_FITTED = {"J1", "J2", "J3", "U1"}  # by the board maker: the headers are soldered by hand
+ORDER = {  # value: manufacturer, part number, description
+    "2k2": ("Yageo", "RC0603FR-072K2L", "Resistor 2.2k 1% 0603"), "10k": ("Yageo", "RC0603FR-0710KL", "Resistor 10k 1% 0603"),
+    "22k": ("Yageo", "RC0603FR-0722KL", "Resistor 22k 1% 0603"), "33k": ("Yageo", "RC0603FR-0733KL", "Resistor 33k 1% 0603"),
+    "100n": ("Samsung Electro-Mechanics", "CL10B104KB8NNND", "Capacitor 100nF 50V X7R 0603"),
+    "10u": ("Samsung Electro-Mechanics", "CL10A106KP8NNNC", "Capacitor 10uF 10V X5R 0603"),
+    "SN74AHCT125D": ("Texas Instruments", "SN74AHCT125DR", "Quad bus buffer, 3-state, SOIC-14"),
+    "DM3AT-SF-PEJM5": ("Hirose", "DM3AT-SF-PEJM5", "microSD card slot, push-push, SMD"),
+}
 WIDTHS = {"+5V": .5, "+3V3": .5}
 SIGNAL = .25
 
@@ -131,6 +140,7 @@ def build():
     for n in sorted({n for n in pins.values() if n}):
         nets[n] = pcbnew.NETINFO_ITEM(board, n)
         board.Add(nets[n])
+    board.GetDesignSettings().SetAuxOrigin(at(0, HEIGHT))  # Gerbers and placement file count from the front left corner
     outline = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_RECT)
     outline.SetStart(at(0, 0)), outline.SetEnd(at(WIDTH, HEIGHT)), outline.SetLayer(pcbnew.Edge_Cuts), outline.SetWidth(mm(.1))
     board.Add(outline)
@@ -154,6 +164,14 @@ def build():
             for g in [g for g in f.GraphicalItems() if g.GetLayer() == pcbnew.F_SilkS and g.GetBoundingBox().GetRight() > at(WIDTH - .2, 0).x]:
                 f.RemoveNative(g)
             below(f)
+        if ref in NOT_FITTED:
+            f.SetDNP(True)
+            for pad in f.Pads():  # no solder paste on pads that stay empty
+                pad.SetLayerSet(pad.GetLayerSet().RemoveLayer(pcbnew.F_Paste))
+        else:
+            for name, v in zip(("Manufacturer", "MPN", "Description"), ORDER[value]):
+                f.SetField(name, v)
+                f.GetField(name).SetVisible(False)
         board.Add(f)
         if ref[0] in "RC":  # no room for their names; they are on the layer F.Fab
             f.Reference().SetVisible(False)
