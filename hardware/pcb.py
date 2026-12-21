@@ -49,10 +49,10 @@ PLACE = {  # x, y, degrees counterclockwise
     "C3": (15.2, 23, 90), "C4": (17.4, 23, 90),
 }
 HOLES = [(4, 38.4), (55, 38.4), (55.8, 3.2)]  # M2.5
-# For M2 standoffs under the module on J3. Its own 2 mm holes are 20.3 mm apart. From its pins they are 7.3 mm (calipers) or
-# 7.7 mm (photo, and 9 mm to its edge), so these holes are at 7.5 mm and oval, which fits both. Sideways, its pins are about
+# For M2 standoffs under the module on J3. Its own 2 mm holes are 20.3 mm apart. They are about
+# 8 mm from its pins (tried on a 1:1 print; the photo says 7.7 mm); the holes are oval to allow for that. Sideways, its pins are about
 # .25 mm off the middle (photo).
-MODULE_HOLES = [(46.98 - 3.5 * 2.54 - .25 + d, 28.8 + 7.5) for d in (-10.15, 10.15)]
+MODULE_HOLES = [(46.98 - 3.5 * 2.54 - .25 + d, 28.8 + 8) for d in (-10.15, 10.15)]
 MODULE_HOLE = 2.5, 3.0
 CARD = {1: "SD_DAT2", 2: "SD_CS", 3: "SD_MOSI", 4: "+3V3", 5: "SD_SCK", 6: "GND", 7: "SD_MISO", 8: "SD_DAT1", 9: "SD_CD", 10: "GND", "SH": "GND"}
 # J3 is turned: the module points away from the Pico, over the front edge, or it would hit the Pico's sockets
