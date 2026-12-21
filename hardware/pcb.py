@@ -49,6 +49,11 @@ PLACE = {  # x, y, degrees counterclockwise
     "C3": (15.2, 23, 90), "C4": (17.4, 23, 90),
 }
 HOLES = [(4, 38.4), (55, 38.4), (55.8, 3.2)]  # M2.5
+# For M2 standoffs under the module on J3. Its own 2 mm holes are 20.3 mm apart. From its pins they are 7.3 mm (calipers) or
+# 7.7 mm (photo, and 9 mm to its edge), so these holes are at 7.5 mm and oval, which fits both. Sideways, its pins are about
+# .25 mm off the middle (photo).
+MODULE_HOLES = [(46.98 - 3.5 * 2.54 - .25 + d, 28.8 + 7.5) for d in (-10.15, 10.15)]
+MODULE_HOLE = 2.5, 3.0
 CARD = {1: "SD_DAT2", 2: "SD_CS", 3: "SD_MOSI", 4: "+3V3", 5: "SD_SCK", 6: "GND", 7: "SD_MISO", 8: "SD_DAT1", 9: "SD_CD", 10: "GND", "SH": "GND"}
 # J3 is turned: the module points away from the Pico, over the front edge, or it would hit the Pico's sockets
 MODULE = ["+5V", None, "GND", "SD_SCK", "SD_MISO", "SD_MOSI", "SD_CS", "SD_CD"]  # Adafruit's MicroSD breakout board+
@@ -168,10 +173,15 @@ def build():
     missing = {k for k, n in pins.items() if n} - seen
     assert not missing, f"no such pad: {missing}"
 
-    for i, (x, y) in enumerate(HOLES, 1):
-        f = pcbnew.FootprintLoad(str(LIB / "MountingHole.pretty"), "MountingHole_2.7mm_M2.5")
-        f.SetFPID(pcbnew.LIB_ID("MountingHole", "MountingHole_2.7mm_M2.5")), f.SetReference(f"H{i}"), f.SetPosition(at(x, y))
+    for i, (x, y) in enumerate(HOLES + MODULE_HOLES, 1):
+        name = "MountingHole_2.7mm_M2.5" if (x, y) in HOLES else "MountingHole_2.5mm"
+        f = pcbnew.FootprintLoad(str(LIB / "MountingHole.pretty"), name)
+        f.SetFPID(pcbnew.LIB_ID("MountingHole", name)), f.SetReference(f"H{i}"), f.SetPosition(at(x, y))
         f.Reference().SetVisible(False)
+        if (x, y) in MODULE_HOLES:
+            for pad in f.Pads():
+                oval = pcbnew.VECTOR2I(*map(mm, MODULE_HOLE))
+                pad.SetShape(pcbnew.PAD_SHAPE_OVAL), pad.SetSize(oval), pad.SetDrillShape(pcbnew.PAD_DRILL_SHAPE_OBLONG), pad.SetDrillSize(oval)
         board.Add(f)
         router.keepouts.append(((0, 1), x - 2.3, y - 2.3, x + 2.3, y + 2.3))
 
@@ -200,7 +210,7 @@ def build():
         board.Add(t)
         vias += 1
 
-    text(board, "Sharp Pocket Interface", 38, 34, 1.2)
+    text(board, "Sharp Pocket Interface", 38, 33.2, 1.1)
     text(board, "J1: from below, without pin 2", 42.5, 40, .9)
     text(board, "J1 on this side, without pin 2", 42.5, 40, .9, layer=pcbnew.B_SilkS)
     for i, s in enumerate(MODULE_TEXT):
