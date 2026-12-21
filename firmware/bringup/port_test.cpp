@@ -65,6 +65,7 @@ struct Sharp {
             l.busy = false;
             run(20);
         }
+        l.data = 0;   // as the ROM does; what stays there with BUSY low is an older Sharp's SEL
     }
     // A byte from the drive. Its nibble is on the lines when ACK rises, until BUSY falls.
     std::uint8_t diskRead() {
@@ -232,6 +233,147 @@ int main() {
         s.l.xout = false;
         s.run(5000);
         CHECK(s.frame(Sharp::name(0x05, "*       .BAS")) == 0 && s.rest(1) == std::vector<std::uint8_t>{1});
+    }
+    // The PC-1261, with the waits of its ROM (0985, CBDC, A282, 9B15).
+    constexpr std::uint8_t sel1 = c1403::kIo1, sel2 = c1403::kIo2, both = sel1 | sel2;
+    struct Pc1261 : Sharp {
+        std::uint8_t sel = 0;
+        void set(std::uint8_t s, std::uint32_t us) { sel = l.data = s, run(us); }
+        void clear() { set(sel2, 20), set(both, 1020); }
+        bool probe() {   // is there a printer?
+            clear();
+            set(sel2, 900);
+            CHECK(!port.ack());
+            l.busy = true;
+            run(20);
+            const bool there = port.ack();
+            l.busy = false;
+            run(4000);
+            clear();
+            set(sel2, 900);
+            set(0, 900);
+            return there;
+        }
+        void byte(std::uint8_t v, int bits = 8) {
+            for (int i = 0; i < bits; ++i) {
+                l.data = static_cast<std::uint8_t>(sel | (v >> i & 1 ? c1403::kDout : 0));
+                run(60);
+                CHECK(!port.ack());
+                l.busy = true;
+                run(20);
+                CHECK(port.ack());
+                run(60);
+                l.busy = false;
+                run(100);
+            }
+        }
+        static std::vector<int> printed() {
+            std::vector<int> out;
+            for (const Event& e : events)
+                if (e.kind == Event::Kind::PrinterByte) out.push_back(e.value);
+            return out;
+        }
+        static bool lost() {
+            for (const Event& e : events)
+                if (e.kind == Event::Kind::LostBits) return true;
+            return false;
+        }
+    };
+    {   // It finds the printer, and prints every code: 0 and O as a PC-1403 sends them.
+        Pc1261 s;
+        CHECK(s.probe() && Pc1261::printed().empty() && !Pc1261::lost());
+        s.set(sel2, 900);
+        for (int v = 0; v < 256; ++v) s.byte(static_cast<std::uint8_t>(v));
+        s.set(0, 900);
+        CHECK(!s.port.ack() && !Pc1261::lost());
+        std::vector<int> want;
+        for (int v = 0; v < 256; ++v) want.push_back(v == 0x30 ? 0xF0 : v == 0x4F ? 0x30 : v);
+        CHECK(Pc1261::printed() == want);
+        // It leaves in the middle of a byte; the next one is whole again.
+        s.set(sel2, 900);
+        s.byte(0xFF, 3);
+        s.set(0, 900);
+        CHECK(events[events.size() - 2].kind == Event::Kind::LostBits && events[events.size() - 2].value == 3);
+        s.set(sel2, 900);
+        s.byte('A');
+        CHECK(events.back().value == 'A');
+    }
+    {   // The program doesn't read: ACK stays high after a byte, but never during the search.
+        Pc1261 s;
+        s.port.holdPrinter(1'000'000'000);
+        CHECK(s.probe());
+        s.set(sel2, 900);
+        s.byte('A');
+        CHECK(s.port.ack());
+        s.port.holdPrinter(0);
+        s.run(1);
+        s.byte('B');
+        CHECK((Pc1261::printed() == std::vector<int>{'A', 'B'}));
+    }
+    {   // The cassette while SEL1 is high. The tones do nothing, nor does XOUT high for long.
+        Pc1261 s;
+        s.select(0x10);   // a PC-1403's, unplugged during its CSAVE
+        s.set(0, 5000);
+        CHECK(s.port.cassetteOn());
+        s.set(sel1, 900);
+        CHECK(s.port.cassetteOn());
+        for (int i = 0; i < 100; ++i) {
+            s.l.xout = !s.l.xout;
+            s.run(i % 10 ? 125 : 5000);
+            CHECK(!s.port.ack() && s.port.cassetteOn());
+        }
+        s.set(0, 5);
+        CHECK(!s.port.cassetteOn());
+    }
+    {   // A PC-1403's nibbles are no SEL, also as slowly as its ROM sends them, and a PC-1360's.
+        Sharp s;
+        for (int v = 0; v < 256; ++v) {
+            s.select(0x41);   // one byte only, which no command is complete with
+            s.run(9000);
+            for (const int nibble : {v & 15, v >> 4}) {
+                s.l.data = static_cast<std::uint8_t>(nibble);
+                s.run(450);
+                CHECK(!s.port.ack());
+                s.l.busy = true;
+                s.run(2000);
+                CHECK(s.port.ack());
+                s.l.busy = false;
+                s.run(20);
+                s.l.data = 0;
+                s.run(20);
+            }
+            s.run(1000);
+        }
+        for (const Event& e : events) CHECK(e.kind == Event::Kind::Select);
+    }
+    {   // Nor is the drive's own nibble, which the inputs see: 3 waits there until the Sharp takes it.
+        Sharp s;
+        s.frame(Sharp::name(0x05, "*       .*  "), false);
+        s.run(2000);
+        for (int i = 0; i < 4; ++i) {
+            CHECK(s.port.sending());
+            s.l.data = both;
+            s.run(5000);
+            CHECK(s.port.ack());
+            s.l.busy = true;
+            s.run(300);
+            s.l.busy = false;
+            s.run(1);
+        }
+        for (const Event& e : events) CHECK(e.kind == Event::Kind::Select);
+    }
+    {   // From one Sharp to the other and back, the interface running on.
+        Pc1261 s;
+        s.select(0x20);
+        s.printerByte('A');
+        s.set(0, 5000);
+        CHECK(s.probe());
+        s.set(sel2, 900);
+        s.byte('B');
+        s.set(0, 5000);
+        s.select(0x20);
+        s.printerByte('C');
+        CHECK((Pc1261::printed() == std::vector<int>{'A', 'B', 'C'}));
     }
     std::puts("ok");
 }

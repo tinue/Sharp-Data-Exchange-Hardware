@@ -119,6 +119,7 @@ void log(const Event& e) {
     if (e.kind == Event::Kind::Select && !e.select.complete)
         printf("select aborted after %u bits, %lu us\n", e.select.bits, static_cast<unsigned long>(e.select.micros));
     else if (e.kind == Event::Kind::Select) printf("select %02X\n", e.select.code);
+    else if (e.kind == Event::Kind::Sel) printf("SEL1=%d SEL2=%d\n", (e.value & SelWire::kSel1) != 0, (e.value & SelWire::kSel2) != 0);
     else if (e.kind == Event::Kind::LostBits) printf("printer byte lost after %u bits\n", e.value);
 }
 

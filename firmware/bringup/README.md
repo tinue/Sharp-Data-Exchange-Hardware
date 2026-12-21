@@ -61,3 +61,18 @@ pull-down only where it finds one. Unplug the Sharp for this.
 c++ -std=c++20 -Wall -Wextra -Ifirmware/port11 -Ifirmware/common firmware/bringup/port_test.cpp firmware/port11/Port11/*.cpp -o firmware/bringup/build/port_test
 firmware/bringup/build/port_test
 ```
+
+## The port with the older Sharps' ROMs
+
+`rom_test.py` lets the ROMs of a PC-1261 and a PC-1251 print, list and `CSAVE` through the port code. They run in the
+emulator [sc61box](https://github.com/woriguchi/sc61box), which must be on the computer, with the ROM files, which
+are not here.
+
+```
+c++ -std=c++20 -O2 -shared -fPIC -Ifirmware/port11 -Ifirmware/common firmware/bringup/rom_port.cpp \
+    firmware/port11/Port11/*.cpp -o firmware/bringup/build/rom_port.dylib
+PYTHONPATH=<sc61box> SC61BOX_ROM=<ROM folder> uv run --no-project --with pygame-ce --with pillow \
+    python firmware/bringup/rom_test.py firmware/bringup/build/rom_port.dylib
+```
+
+The ROM folder holds `cpu-1260.rom`, `bas-1260.rom`, `cpu-1251.rom` and `bas-1251.rom`.

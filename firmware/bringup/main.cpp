@@ -382,6 +382,8 @@ int main() {
             else if (error) printf("disk error %02X: %s\n", told.shown.value, c1403::Ce140fDrive::meaning(told.shown.value));
             else if (event.kind == Event::Kind::Select) print(event.select);
             else if (event.kind == Event::Kind::PrinterByte) print(event.value);
+            else if (event.kind == Event::Kind::Sel)
+                printf("SEL1=%d SEL2=%d\n", (event.value & SelWire::kSel1) != 0, (event.value & SelWire::kSel2) != 0);
             else printf("printer byte LOST after %u bits: a new select began\n", event.value);
             inDisk = disk;
             before = told.shown.kind;

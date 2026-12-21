@@ -13,7 +13,7 @@
 class Interface {
 public:
     static constexpr std::uint8_t kProtocol = 1, kHardware = 1;
-    static constexpr std::array<std::uint8_t, 3> kFirmware = {0, 3, 0};
+    static constexpr std::array<std::uint8_t, 3> kFirmware = {0, 4, 0};
     static constexpr std::size_t kKept = 32768;         // printer codes kept with nobody listening
     static constexpr std::size_t kHold = kKept - 2048;  // the Sharp waits from here on; the rest is for what is under way
     static constexpr std::uint32_t kLongest = 100'000;  // µs until a line without its 0D is sent

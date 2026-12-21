@@ -87,4 +87,7 @@ nibble 0 looks like none.
 | 4, done | Calc-U | steps 4 and 5 | its tests pass; new ones for the pieces and for one and two drives |
 | 5, works on a PC-1403 | here, `sde` | the drive over USB | step 5 of the specification's §9 |
 
+`firmware/common/sel_wire.hpp`, the older Sharps' printer select (specification, §4.5), is not shared: Calc-U has no
+machine that uses it. When it gets one, the file belongs beside `Ce126pWire`.
+
 USB sound (§7) is independent of all this and can be tried at any time.

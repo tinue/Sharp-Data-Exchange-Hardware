@@ -1,6 +1,6 @@
 # Sharp 11-pin port to USB: specification, v1
 
-Status: 2026-12-21. The printer and the disk drive work on a PC-1403. `CLOAD` works on a PC-1403 and a PC-1402, `CSAVE` too, with 8 KB on the PC-1402 and a short program on the PC-1403; §9 step 3 is not finished. Open points are in §10.
+Status: 2026-12-21. The printer and the disk drive work on a PC-1403. `CLOAD` works on a PC-1403 and a PC-1402, `CSAVE` too, with 8 KB on the PC-1402 and a short program on the PC-1403; §9 step 3 is not finished. The printer works on a PC-1261 too; the cassette of the PC-1245 to PC-1262 is tested only with their ROMs in an emulator. Open points are in §10.
 
 Marks: **[ROM]** and **[HW]** facts come from the documents below. **[DS]** is a chip's datasheet. **[Choice]** is
 decided here. **[Assumed]** must be checked on hardware.
@@ -27,13 +27,14 @@ This document doesn't repeat them. Where it differs from one of them without say
 | PC-1403, PC-1403H, PC-1360 | yes | yes | yes |
 | PC-1401, PC-1402 | no: their port lacks IO1 and IO2 | yes | yes |
 | PC-1421 | no | should work like the PC-1401 [Assumed] | same |
-| PC-1245 to PC-1262 | – | not in v1: they select by SEL1 and SEL2 | not in v1 |
+| PC-1245 to PC-1262 | no | yes, by SEL1 and SEL2 (§4.5): a PC-1261 [HW], the others [Assumed] | the switch and the sound, yes (§4.5) [Assumed]. What `sde` makes of their tapes is a matter of its own |
 
 ## 2. Who does what
 
 | Task | Firmware | `sde` / GUI |
 |---|---|---|
 | Select, handshakes, time-outs, BRK | yes | – |
+| The older Sharps' printer codes for 0 and O (§4.5) | yes | – |
 | Disk commands, sums, `INPUT#` items, the closing 1A | yes | – |
 | Names, files, replacing, the folder | – | yes |
 | Converting: tokenizing, text and its line ends, `.asm` | never | for `put` and `get` (§6.4), all of it by `libsharpdx` |
@@ -150,6 +151,40 @@ kept in RAM and sent when one starts. If older lines were dropped, the message s
 It prints as fast as the Sharp sends, without the real printer's 1.25 s a line. If the buffer to USB is full, ACK
 stays high after a byte, and the Sharp waits as for a busy printer.
 
+### 4.5 The older Sharps: SEL1 and SEL2
+
+The PC-1245 to PC-1262 don't select with a code on XOUT but with two lines, SEL1 = IO1 (pin 11) and SEL2 = IO2 (pin 10):
+
+| SEL1 | SEL2 | Meaning | The interface |
+|---|---|---|---|
+| L | L | nothing | ACK low |
+| L | H | printer | takes bytes, as after select 20 |
+| H | H | ACL | drops a byte begun |
+| H | L | cassette on, for as long as the lines stay so | as between select 10 and 00 |
+
+From the PC-1261's ROM, which is the same in the PC-1260 and PC-1262 [ROM]. The addresses are its own:
+
+- **It looks for the printer** (CBDC) with ACL, then SEL2 alone. ACK must be low, then rise within about 1 ms after BUSY.
+  A second ACL drops this one bit. No answer is an error.
+- **A line** (A305) is SEL2 high, 24 codes, 0D, SEL2 low. There is no 0E or 0F.
+- **A byte** (A282) is the later Sharps': LSB first, DOUT set before BUSY rises. ACK low is "ready", ACK high "taken". While DIN is low
+  the wait for "ready" has no limit; the others are 2.5 to 3 s.
+- **SEL1 is high from the start to the end of a tape operation** (9B15, 9AF2). There is no other signal for off.
+- The PC-1250, PC-1251, PC-1255 and PC-1245 have the same steps with slightly different waits.
+
+**Not to be confused with a nibble for the drive,** which is on the same two lines. The time tells them apart: a SEL stands
+at least 0.88 ms before BUSY rises, a nibble of a PC-1403 or PC-1360 less than 0.5 ms [ROM]. A SEL therefore counts
+once it stood for 650 µs with BUSY low and with no nibble of the interface's own on the lines [Choice]. From then until
+both lines are low, the select of §4.2 and the drive see a port at rest. So the interface doesn't have to be told which
+Sharp it is on, and Sharps can be exchanged while it runs.
+
+A printer that must wait (§4.4) never keeps ACK high before the first byte after a SEL: the Sharp would take it for a missing
+printer.
+
+**Codes.** These Sharps send 30 for the digit 0 and 4F for the letter O, the later ones F0 and 30 [ROM]. The firmware turns
+the first into the second [Choice], so that `PRINT` (§6.5) has one alphabet and `sde` needs no word of the model. All
+other codes stay as they are. What is lost is that a real printer draws the older Sharps' 0 without a slash.
+
 ## 5. Firmware: the drive
 
 CE-140F spec, §4 and §5, complete, with these points:
@@ -263,7 +298,7 @@ No reply. Sent only if asked for with `LISTEN`.
 
 | Type | Name | Body |
 |---|---|---|
-| 40 | `PRINT` | dropped:4 (bytes lost before these), then the codes as the Sharp sent them, with 0D, 0E, 0F |
+| 40 | `PRINT` | dropped:4 (bytes lost before these), then the codes as the Sharp sent them, with 0D, 0E, 0F; 0 and O of the older Sharps as F0 and 30 (§4.5) |
 | 41 | `CASSETTE` | on:1 |
 | 42 | `DRIVE` | command:1, status:1, name:11 or empty |
 | 43 | `LOG` | level:1, UTF-8 text |
@@ -406,7 +441,7 @@ Each step ends with a test that must pass before the next.
 | 1 | a bare Pico H with one wire from GP13 to GP18: serial port and sound card | The probe loads the firmware and shows its log. macOS, Windows and Linux show both. Sound played comes back through the wire, or inside the firmware with `SOUND_LOOP`, and `sde` decodes it. Ten minutes of sound play without a gap on each system. Done on macOS with `SOUND_LOOP`, 2026-12-21: a 22 KB program came back unchanged, with serial traffic at the same time |
 | 2 | the circuit without the Sharp | with a meter at J1, every data line shows a little under 5 V and 0 V as driven, and 0 V when released. Released, and with 10 kΩ from 5 V to the line, it reads high. ACK wired to BUSY and XIN wired to XOUT read back what is driven |
 | 3 | select and cassette | `CLOAD` and `CSAVE` of a 1 KB and a 16 KB program, ten times each, on a PC-1403 and a PC-1401, with today's `sde`. Done once each, 2026-12-21: `CLOAD` of 16 KB on a PC-1403 and of 8 KB on a PC-1402, checked by the programs' own sums; `CSAVE` of the same 8 KB on the PC-1402, compared; both ways with 539 bytes on a PC-1403. Open: `CSAVE` of 16 KB on a PC-1403, the repeats |
-| 4 | printer | `LPRINT` and `LLIST` on both. All 256 codes arrive with the raw print program of `CE-126P.md`. Printing without a listener, then listening |
+| 4 | printer | `LPRINT` and `LLIST` on both, and on a PC-1261 (§4.5; works, 2026-12-21). All 256 codes arrive with the raw print program of `CE-126P.md`. Printing without a listener, then listening |
 | 5 | drive | the transcripts of the CE-140F spec (§4.5, §5.2, §7.2) as tests on the Mac, then its §8 on a PC-1403 |
 | 6 | disturbances | BRK in the middle of every command. USB unplugged during `LOAD` and `SAVE`. `sde` ended, the Mac asleep. Then a correct command works at once, and no file is damaged |
 

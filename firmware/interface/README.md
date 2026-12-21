@@ -2,6 +2,7 @@
 
 To the Sharp it is a CE-126P printer and a CE-140F disk drive. `sde printer` (Sharp-Data-Exchange) shows on the computer
 what the Sharp prints; `sde drive`, `sde put` and `sde get` give it a disk. Without one the drive answers "no disk".
+The PC-1245 to PC-1262 find the printer too, by their own select (Specification §4.5).
 It is also the CE-126P's cassette interface: a USB sound card, "Calc-U Audio", carries the tape both ways.
 
 ```
@@ -19,7 +20,8 @@ listens. While the Sharp has the cassette on, it shows the tape instead: lit by 
 dark at the low one (0 bits) and in silence. A low tone keeps it dark for 50 ms, and it is then lit for 25 ms or more,
 for single bits are too short to see: it is steady in the lead-in and flickers in the data.
 
-The debug probe's serial port shows a log (115200 baud): each select, and what went wrong.
+The debug probe's serial port shows a log (115200 baud): each select, and what went wrong. An older
+Sharp shows as `SEL1=0 SEL2=1` (printer), `1 1` (clear), `1 0` (cassette) and `0 0`.
 
 | File | Content |
 |---|---|
