@@ -5,7 +5,8 @@ A Raspberry Pi Pico H (RP2040) and two SN74AHCT125N. The layout aims at the fewe
 uses one Pico pin both ways, and resistors double as wires.
 
 Run:  uv run --no-project hardware/schematic.py      (no dependencies)
-Change the design here, never in the three generated files.
+Then the PDF:  rsvg-convert -f pdf -o hardware/schematic.pdf hardware/schematic.svg
+Change the design here, never in the generated files.
 """
 import math
 from collections import defaultdict

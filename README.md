@@ -16,6 +16,8 @@ flowchart LR
     P <--> F["folder or floppy image"]
 ```
 
+![The prototype: a Raspberry Pi Pico and two level shifters on a breadboard, with the cable to the pocket computer on the left and USB on the right](hardware/breadboard.jpg)
+
 ## State
 
 A prototype on a breadboard. There is no finished board and no ready-made firmware file to download: you wire it and
@@ -64,7 +66,7 @@ the two, even through the computer's USB ground, shorts the Sharp's batteries. R
 |---|---|
 | [Specification.md](Specification.md) | what v1 does: the parts, the port, the USB protocol, the tests, the open points |
 | [Code-Sharing.md](Code-Sharing.md) | how the port code is shared with the emulator Calc-U-1403 |
-| [hardware/schematic.svg](hardware/schematic.svg) | the schematic |
+| [hardware/schematic.svg](hardware/schematic.svg) | the schematic, also as a [PDF](hardware/schematic.pdf) |
 | [hardware/breadboard.svg](hardware/breadboard.svg) | the same circuit on one breadboard, laid out for the fewest pieces to plug in |
 | [hardware/Wiring.md](hardware/Wiring.md) | parts, the wiring pin by pin, and every hole on the breadboard |
 | `hardware/schematic.py` | the design itself: checks the circuit and writes the schematic, the breadboard and the wiring (`uv run --no-project hardware/schematic.py`) |
