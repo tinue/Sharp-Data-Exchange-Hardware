@@ -24,6 +24,8 @@ ORIGIN = 100, 80  # of the board on KiCad's sheet, mm
 WIDTH, HEIGHT = 59.5, 42.5
 R, C = ("Resistor_SMD", "R_0603_1608Metric"), ("Capacitor_SMD", "C_0603_1608Metric")
 SO14 = ("Package_SO", "SOIC-14_3.9x8.7mm_P1.27mm")
+# J1 is soldered in from below: its pins are 3 mm above the table when the Sharp lies flat (measured on a PC-1403), and
+# 1.27 mm from the board. So the board's underside is 4.27 mm above the table: room for solder joints, screws and feet.
 JX, JY = 58, 8.5  # J1's pin 1. The board ends 1.5 mm behind the pins' row, so that they reach into the Sharp
 FOOTPRINT = {
     "U1": ("Module", "RaspberryPi_Pico_Common_THT"), "U2": SO14, "U3": SO14,
@@ -34,7 +36,7 @@ FOOTPRINT = {
 }
 PLACE = {  # x, y, degrees counterclockwise
     "U1": (2.2, 20.3, 90), "U2": (45.2, 11.4, 0), "U3": (31.6, 11.4, 0), "J1": (JX, JY, 0),
-    "J2": (3.6, 25.2, 0), "J3": (29.2, 39.6, 90), "J4": (17, 33.5, 0),
+    "J2": (3.6, 25.2, 0), "J3": (46.98, 28.8, 270), "J4": (17, 33.5, 0),
     # one resistor beside each of J1's lines
     "R1": (53.6, JY + 3 * 2.54, 180), "R9": (53.6, JY + 4 * 2.54, 0), "R12": (53.6, JY + 5 * 2.54, 0), "R2": (53.6, JY + 6 * 2.54, 180),
     "R10": (53.6, JY + 7 * 2.54, 0), "R11": (53.6, JY + 8 * 2.54, 0), "R8": (53.6, JY + 9 * 2.54, 0), "R7": (53.6, JY + 10 * 2.54, 0),
@@ -48,6 +50,7 @@ PLACE = {  # x, y, degrees counterclockwise
 }
 HOLES = [(4, 38.4), (55, 38.4), (55.8, 3.2)]  # M2.5
 CARD = {1: "SD_DAT2", 2: "SD_CS", 3: "SD_MOSI", 4: "+3V3", 5: "SD_SCK", 6: "GND", 7: "SD_MISO", 8: "SD_DAT1", 9: "SD_CD", 10: "GND", "SH": "GND"}
+# J3 is turned: the module points away from the Pico, over the front edge, or it would hit the Pico's sockets
 MODULE = ["+5V", None, "GND", "SD_SCK", "SD_MISO", "SD_MOSI", "SD_CS", "SD_CD"]  # Adafruit's MicroSD breakout board+
 MODULE_TEXT = ["5V", "3V", "GND", "CLK", "DO", "DI", "CS", "CD"]
 PROBE = {1: ("UART_TX", "GP0"), 2: ("GND", "GND"), 3: ("UART_RX", "GP1")}
@@ -91,8 +94,27 @@ def netlist():
 def text(board, s, x, y, size=.9, angle=0, layer=pcbnew.F_SilkS):
     t = pcbnew.PCB_TEXT(board)
     t.SetText(s), t.SetPosition(at(x, y)), t.SetLayer(layer), t.SetTextAngleDegrees(angle)
+    t.SetMirrored(layer == pcbnew.B_SilkS)
     t.SetTextSize(pcbnew.VECTOR2I(mm(size), mm(size))), t.SetTextThickness(mm(.15))
     board.Add(t)
+
+
+def below(f):
+    """A single row of pins put in from the back. The holes and their numbers stay; the drawing and the 3D model change sides."""
+    back = {pcbnew.F_SilkS: pcbnew.B_SilkS, pcbnew.F_CrtYd: pcbnew.B_CrtYd, pcbnew.F_Fab: pcbnew.B_Fab}
+    for g in [*f.GraphicalItems(), f.Reference(), f.Value()]:
+        if g.GetLayer() in back:
+            g.SetLayer(back[g.GetLayer()])
+            if hasattr(g, "SetMirrored"):
+                g.SetMirrored(True)
+    row = max(p.GetPosition().y for p in f.Pads()) - min(p.GetPosition().y for p in f.Pads())
+    models = f.Models()
+    for i in range(len(models)):
+        m = models[i]
+        m.m_Rotation.x += 180
+        m.m_Offset.y -= pcbnew.ToMM(row)
+        m.m_Offset.z -= 1.6
+        models[i] = m  # it was a copy
 
 
 def build():
@@ -126,6 +148,7 @@ def build():
         if ref == "J1":  # its pins and body reach over the board's edge
             for g in [g for g in f.GraphicalItems() if g.GetLayer() == pcbnew.F_SilkS and g.GetBoundingBox().GetRight() > at(WIDTH - .2, 0).x]:
                 f.RemoveNative(g)
+            below(f)
         board.Add(f)
         if ref[0] in "RC":  # no room for their names; they are on the layer F.Fab
             f.Reference().SetVisible(False)
@@ -154,7 +177,7 @@ def build():
 
     ground = [("GND", i, .3) for i, p in enumerate(router.pads) if p[0] == "GND" and not p[-1]]
     size = lambda n: max(p[4] for p in router.pads if p[0] == n) - min(p[2] for p in router.pads if p[0] == n)
-    jobs = ground + [(n, None, WIDTHS.get(n, SIGNAL)) for n in sorted(set(nets) - {"GND"}, key=size)]
+    jobs = ground + [(n, None, WIDTHS.get(n, SIGNAL)) for n in sorted(set(nets) - {"GND"}, key=lambda n: (size(n), n))]
     tries = router.run(jobs)
 
     vias = 0
@@ -177,10 +200,11 @@ def build():
         board.Add(t)
         vias += 1
 
-    text(board, "Sharp Pocket Interface", 38, 30.5, 1.2)
-    text(board, "pull pin 2 out of J1", 45, 35.2, .9)
+    text(board, "Sharp Pocket Interface", 38, 34, 1.2)
+    text(board, "J1: from below, without pin 2", 42.5, 40, .9)
+    text(board, "J1 on this side, without pin 2", 42.5, 40, .9, layer=pcbnew.B_SilkS)
     for i, s in enumerate(MODULE_TEXT):
-        text(board, s, 29.2 + i * 2.54, 37.4, .8)
+        text(board, s, 46.98 - i * 2.54, 31.2, .8)
     for i, (_, s) in PROBE.items():
         text(board, s, 6.6, 25.2 + (i - 1) * 2.54, .8)
 
