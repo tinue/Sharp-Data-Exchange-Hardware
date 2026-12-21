@@ -1,25 +1,85 @@
 # Sharp-Data-Exchange-Hardware
 
-A small interface between the 11-pin port of a Sharp pocket computer and a USB port. To the Sharp it is a CE-140F
-disk drive and a CE-126P printer and cassette interface. To the computer it is a serial port and a sound card, both
-without a driver. [Sharp-Data-Exchange](https://github.com/tinue/Sharp-Data-Exchange) (`sde` and its GUI) supplies
-the files.
+The Sharp Pocket Interface is a small device between the 11-pin port of a Sharp pocket computer and a USB port. To a
+PC-1403 it is a CE-140F disk drive and a CE-126P printer. The files are on your computer, where
+[Sharp-Data-Exchange](https://github.com/tinue/Sharp-Data-Exchange) (`sde`) serves them. This repository has the
+interface's schematic, wiring, firmware and specification.
 
-**State: the breadboard prototype of v1 is built. What a PC-1403 and a PC-1402 print appears
-on the computer with `sde printer`. A PC-1403 loads and saves programs and data files over USB with `sde put` and `sde drive`. The
-cassette is still to come.**
+**This is a companion to Sharp-Data-Exchange, not a standalone floppy emulator.** The firmware handles the port and the
+drive's commands; `sde` has the disk. The device stores no files, has no SD card, and answers "no disk" while no `sde`
+command serves one.
+
+```mermaid
+flowchart LR
+    S["Sharp pocket computer"] <-->|"11-pin port"| I["Sharp Pocket Interface<br/>(Raspberry Pi Pico)"]
+    I <-->|"USB serial"| P["sde on your computer"]
+    P <--> F["folder or floppy image"]
+```
+
+## State
+
+A prototype on a breadboard. There is no finished board and no ready-made firmware file to download: you wire it and
+build the firmware yourself.
+
+| Function | State |
+|---|---|
+| Disk drive | works on a PC-1403: `LOAD`, `SAVE`, `FILES`, `COPY` and data files. The PC-1360 has the lines for it too, but hasn't been tried. The PC-1401, PC-1402 and PC-1421 have no lines for a drive in their port |
+| Printer | works on a PC-1403 and a PC-1402 |
+| Cassette, as a USB sound card | specified, not built |
+
+Only macOS has been tried on the computer's side. The firmware uses a USB ID meant for tests (1209:0001), so don't
+distribute devices with it.
+
+## Use
+
+You need Sharp-Data-Exchange 1.2.0 or later. Until 1.2.0 is released, build it from the branch
+[`dev-1.2.0`](https://github.com/tinue/Sharp-Data-Exchange/tree/dev-1.2.0). Plug the interface into the pocket
+computer, then into USB. It needs no driver.
+
+| Command | What it does |
+|---|---|
+| `sde put -d pc1403 sum.bas` | converts one program and offers it to the pocket computer, which loads it with `LOAD "X:SUM"` |
+| `sde get -d pc1403` | receives one program, which the pocket computer saves with `SAVE "X:FILE"` |
+| `sde drive host:<folder>:` | serves a folder as drive `X:` until you press Ctrl-C |
+| `sde printer` | shows what the pocket computer prints |
+
+The [Sharp-Data-Exchange Manual](https://github.com/tinue/Sharp-Data-Exchange/blob/main/docs/manual.md) describes the
+commands and their options.
+
+## Build one
+
+**Pin 2 of the Sharp's port, which Sharp calls GND, is the positive rail. Leave it open. Ground is pin 3.** Connecting
+the two, even through the computer's USB ground, shorts the Sharp's batteries. Read
+[Hardware](Specification.md#3-hardware) in the specification before you connect a pocket computer.
+
+1. Wire the breadboard: a Raspberry Pi Pico H (RP2040, not a Pico 2), two SN74AHCT125N, 20 resistors and capacitors.
+   [Wiring](hardware/Wiring.md) lists every part and every hole.
+2. Test it with the [bring-up firmware](firmware/bringup/README.md), first without the pocket computer.
+3. Build and load the [interface's firmware](firmware/interface/README.md). It needs the Pico SDK 2.3.1, with
+   `PICO_SDK_PATH` set.
+
+## What is where
 
 | File | Content |
 |---|---|
 | [Specification.md](Specification.md) | what v1 does: the parts, the port, the USB protocol, the tests, the open points |
-| [hardware/schematic.svg](hardware/schematic.svg) | the schematic: a Raspberry Pi Pico H (RP2040) and two SN74AHCT125N |
+| [Code-Sharing.md](Code-Sharing.md) | how the port code is shared with the emulator Calc-U-1403 |
+| [hardware/schematic.svg](hardware/schematic.svg) | the schematic |
 | [hardware/breadboard.svg](hardware/breadboard.svg) | the same circuit on one breadboard, laid out for the fewest pieces to plug in |
 | [hardware/Wiring.md](hardware/Wiring.md) | parts, the wiring pin by pin, and every hole on the breadboard |
-| [firmware/interface](firmware/interface/README.md) | the real firmware: USB serial, the printer and the disk drive |
-| [firmware/bringup](firmware/bringup/README.md) | a test firmware for the breadboard: every line by hand, the Sharp's device select, what it prints, and a disk in memory |
-| `firmware/common/` | the breadboard's pins and the port, used by both firmwares |
-| `protocol/frames.txt` | example messages, which the firmware and `sde` are both tested with |
-| `firmware/port11/` | the port code shared with Calc-U-1403, a pinned copy fetched by `firmware/port11.sh`. Not edited here: see [Code-Sharing.md](Code-Sharing.md) |
-| `hardware/schematic.py` | the design itself: checks the circuit and writes the three files above (`uv run --no-project hardware/schematic.py`) |
+| `hardware/schematic.py` | the design itself: checks the circuit and writes the schematic, the breadboard and the wiring (`uv run --no-project hardware/schematic.py`) |
 | [hardware/Perfboard.md](hardware/Perfboard.md) | the same circuit to solder on a 7 x 9 cm dot board: every hole and wire, in building order. Not built yet |
 | `hardware/perfboard.py` | that board's design: checks it against the circuit and writes `Perfboard.md` and its two drawings (`uv run --no-project hardware/perfboard.py`) |
+| [firmware/interface](firmware/interface/README.md) | the firmware: USB serial, the printer and the disk drive |
+| [firmware/bringup](firmware/bringup/README.md) | a test firmware for the breadboard: every line by hand, the Sharp's device select, what it prints, and a disk in memory |
+| `firmware/common/` | the breadboard's pins and the port, used by both firmwares |
+| `firmware/port11/` | the port code shared with [Calc-U](https://github.com/tinue/Calc-U), a pinned copy fetched by `firmware/port11.sh`. Not edited here |
+| `protocol/frames.txt` | example messages, which the firmware and `sde` are both tested with |
+
+## License
+
+Copyright 2026 Martin Erzberger. Free software under the [GNU General Public License](LICENSE), version 3 or (at your
+option) any later version. This covers the firmware, the hardware design and the documents.
+
+`firmware/pico_sdk_import.cmake` comes from the Raspberry Pi Pico SDK and is under the BSD 3-Clause license in that
+file.

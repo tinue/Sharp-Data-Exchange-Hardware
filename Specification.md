@@ -417,7 +417,7 @@ Each step ends with a test that must pass before the next.
 | H4 | A USB vendor and product ID | pid.codes' test ID 1209:0001; before others build it, one from [pid.codes](https://pid.codes) |
 | H5 | The connector: 2.5 mm pitch, 11 pins | 2.54 mm pins are off by 0.2 mm at each end if centred. Try |
 | H6 | Does macOS ever choose a newly connected sound card as its default output? | §7.2 keeps its sounds from the Sharp except during `CLOAD` |
-| H7 | The licence | GPL 3, as Sharp-Data-Exchange |
+| H7 | The licence | decided: GPL 3 or later, as Sharp-Data-Exchange ([LICENSE](LICENSE)) |
 | H8 | How does the firmware get Calc-U's drive code? | decided: it stays in Calc-U as a library of its own, and this repository takes a pinned copy ([Code-Sharing](Code-Sharing.md)) |
 
 ## 11. v2
