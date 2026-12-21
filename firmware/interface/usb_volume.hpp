@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "Port11/Ce140fDrive.hpp"
 #include "Port11/Ce140fVolume.hpp"
 #include "interface.hpp"
 
@@ -176,18 +177,21 @@ private:
         std::uint32_t size_;
     };
 
-    // The program's status codes are the drive's (Ce140fDrive::Status).
+    // The program's status codes are the drive's.
+    using Drive = c1403::Ce140fDrive;
+    static_assert(usb::kOk == Drive::kOk && usb::kNoDisk == Drive::kNoDisk && usb::kUnknown == Drive::kUnknownCommand
+                  && usb::kRefused == Drive::kRefused && usb::kFailed == Drive::kIoError);
     static Error errorOf(std::uint8_t status) {
         switch (status) {
-        case 0x00: return Error::None;
-        case 0x10: return Error::NotFound;
-        case 0x11: return Error::Exists;
-        case 0x12: return Error::Protected;
-        case 0x13: return Error::DiskFull;
-        case 0x14: return Error::WriteProtected;
-        case 0x17: return Error::BadName;
-        case 0x1A: return Error::Refused;
-        case 0x1F: return Error::NotFormatted;
+        case Drive::kOk: return Error::None;
+        case Drive::kNotFound: return Error::NotFound;
+        case Drive::kExists: return Error::Exists;
+        case Drive::kProtected: return Error::Protected;
+        case Drive::kDiskFull: return Error::DiskFull;
+        case Drive::kWriteProtected: return Error::WriteProtected;
+        case Drive::kBadName: return Error::BadName;
+        case Drive::kRefused: return Error::Refused;
+        case Drive::kNotFormatted: return Error::NotFormatted;
         default: return Error::Io;
         }
     }
