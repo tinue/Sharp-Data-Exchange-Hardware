@@ -1,6 +1,6 @@
 # Sharp 11-pin port to USB: specification, v1
 
-Status: 2026-12-21. The printer and the disk drive work on a PC-1403. `CLOAD` works on a PC-1403 and a PC-1402, `CSAVE` on a PC-1403 with a short program; §9 step 3 is not finished. Open points are in §10.
+Status: 2026-12-21. The printer and the disk drive work on a PC-1403. `CLOAD` works on a PC-1403 and a PC-1402, `CSAVE` too, with 8 KB on the PC-1402 and a short program on the PC-1403; §9 step 3 is not finished. Open points are in §10.
 
 Marks: **[ROM]** and **[HW]** facts come from the documents below. **[DS]** is a chip's datasheet. **[Choice]** is
 decided here. **[Assumed]** must be checked on hardware.
@@ -405,7 +405,7 @@ Each step ends with a test that must pass before the next.
 | 0 | measure the Sharp, with fresh and with used batteries | pin 2 to pin 3, and BUSY and XOUT high, are between 4.0 V and 6.0 V. Their high is within 0.5 V of pin 2, also with 100 kΩ from the line to pin 3. Pin 2 to pin 3 is done: 5.5 to 5.72 V on three models |
 | 1 | a bare Pico H with one wire from GP13 to GP18: serial port and sound card | The probe loads the firmware and shows its log. macOS, Windows and Linux show both. Sound played comes back through the wire, or inside the firmware with `SOUND_LOOP`, and `sde` decodes it. Ten minutes of sound play without a gap on each system. Done on macOS with `SOUND_LOOP`, 2026-12-21: a 22 KB program came back unchanged, with serial traffic at the same time |
 | 2 | the circuit without the Sharp | with a meter at J1, every data line shows a little under 5 V and 0 V as driven, and 0 V when released. Released, and with 10 kΩ from 5 V to the line, it reads high. ACK wired to BUSY and XIN wired to XOUT read back what is driven |
-| 3 | select and cassette | `CLOAD` and `CSAVE` of a 1 KB and a 16 KB program, ten times each, on a PC-1403 and a PC-1401, with today's `sde`. Done once each, 2026-12-21: `CLOAD` of 16 KB on a PC-1403 and of 8 KB on a PC-1402, checked by the programs' own sums; both ways with 539 bytes on a PC-1403. Open: a long `CSAVE`, `CSAVE` on a PC-1402, the repeats |
+| 3 | select and cassette | `CLOAD` and `CSAVE` of a 1 KB and a 16 KB program, ten times each, on a PC-1403 and a PC-1401, with today's `sde`. Done once each, 2026-12-21: `CLOAD` of 16 KB on a PC-1403 and of 8 KB on a PC-1402, checked by the programs' own sums; `CSAVE` of the same 8 KB on the PC-1402, compared; both ways with 539 bytes on a PC-1403. Open: `CSAVE` of 16 KB on a PC-1403, the repeats |
 | 4 | printer | `LPRINT` and `LLIST` on both. All 256 codes arrive with the raw print program of `CE-126P.md`. Printing without a listener, then listening |
 | 5 | drive | the transcripts of the CE-140F spec (§4.5, §5.2, §7.2) as tests on the Mac, then its §8 on a PC-1403 |
 | 6 | disturbances | BRK in the middle of every command. USB unplugged during `LOAD` and `SAVE`. `sde` ended, the Mac asleep. Then a correct command works at once, and no file is damaged |
