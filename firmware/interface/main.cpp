@@ -1,5 +1,5 @@
 // The interface's firmware (Specification): the printer and the disk drive, to
-// sde over USB. Core 1 runs the port to the Sharp and nothing else. Core 0 runs
+// sde over USB, and the cassette as a USB sound card. Core 1 runs the port to the Sharp and nothing else. Core 0 runs
 // USB and the drive's commands, which wait for sde's answers. Between them are
 // what the port tells, the drive's answers, and one flag that lets the Sharp wait.
 // The log goes to the UART on GP0 (the debug probe shows it).
@@ -17,6 +17,7 @@
 #include "board.hpp"
 #include "drive.hpp"
 #include "interface.hpp"
+#include "sound_card.hpp"
 
 namespace {
 
@@ -38,6 +39,7 @@ queue_t told, answers;
 volatile std::uint32_t lost = 0;
 volatile std::uint32_t turnNow = 0;
 volatile bool printerFull = false;
+volatile bool cassetteNow = false;
 
 void tell(const Told& t) {
     if (!queue_try_add(&told, &t)) lost = lost + 1;
@@ -58,7 +60,11 @@ void portCore() {
         // Also while core 0 waits for sde: what is printed then stays in the queue.
         if (printerFull || queue_get_level_unsafe(&told) > kToldSize / 2) port.holdPrinter(time_us_64() + 10'000);
         if (Bytes b; queue_try_remove(&answers, &b) && b.turn == port.turn()) port.answer({b.bytes, b.bytes + b.size});
-        pins.step(port, filteredInputs());
+        const std::uint32_t in = filteredInputs();
+        pins.step(port, in);
+        const bool cassette = SOUND_LOOP || port.cassetteOn();
+        gpio_put(kXin, stepSoundCard(time_us_64(), in >> kXout & 1, cassette));
+        cassetteNow = cassette;
         turnNow = port.turn();
     }
 }
@@ -89,9 +95,11 @@ struct Serial final : Interface::Out {
         interface->poll(time_us_64());
         showLamp();
     }
+    // While the cassette is on, the LED shows the tape's tone.
     // With a disk the LED is the busy lamp of a CE-140F. Without one it is on while a program
     // listens, and else blinks shortly every two seconds: the firmware runs.
     void showLamp() {
+        if (cassetteNow) return gpio_put(PICO_DEFAULT_LED_PIN, tapeLamp());
         const bool idle = !drive->hasDisk() && (interface->listening() || time_us_32() % 2'000'000 < 50'000);
         gpio_put(PICO_DEFAULT_LED_PIN, drive->motorOn(time_us_64()) || idle);
     }
@@ -146,6 +154,7 @@ int main() {
     gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
     queue_init(&told, sizeof(Told), kToldSize);
     queue_init(&answers, sizeof(Bytes), 64);
+    setUpSoundCard();
     static Serial serial;
     static Interface interface(serial, serialNumber());
     serial.interface = &interface;
@@ -158,7 +167,7 @@ int main() {
     multicore_launch_core1_with_stack(portCore, stack, sizeof stack);
 
     printf("interface firmware %u.%u.%u\n", Interface::kFirmware[0], Interface::kFirmware[1], Interface::kFirmware[2]);
-    std::uint32_t lostShown = 0;
+    std::uint32_t lostShown = 0, lostEdgesShown = 0;
     for (;;) {
         serial.run();
         drive.doOrders();
@@ -176,6 +185,10 @@ int main() {
         if (lostShown != lost) {
             lostShown = lost;
             printf("%lu events lost\n", static_cast<unsigned long>(lostShown));
+        }
+        if (lostEdgesShown != lostEdges()) {
+            lostEdgesShown = lostEdges();
+            printf("%lu edges of the tape lost\n", static_cast<unsigned long>(lostEdgesShown));
         }
         if (interface.updateWanted()) startUpdate();
     }

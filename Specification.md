@@ -1,6 +1,6 @@
 # Sharp 11-pin port to USB: specification, v1
 
-Status: 2026-12-20. The breadboard is built and takes the device select of a PC-1403 and a PC-1402. Open points are in §10.
+Status: 2026-12-21. The printer and the disk drive work on a PC-1403. `CLOAD` works on a PC-1403 and a PC-1402, `CSAVE` on a PC-1403 with a short program; §9 step 3 is not finished. Open points are in §10.
 
 Marks: **[ROM]** and **[HW]** facts come from the documents below. **[DS]** is a chip's datasheet. **[Choice]** is
 decided here. **[Assumed]** must be checked on hardware.
@@ -291,7 +291,8 @@ sde      A6        00
 | Class | USB Audio 2.0, in one device with the serial port. macOS, Linux and Windows (10 from version 1703) have the driver. Not 1.0: the TinyUSB 0.18 in the SDK doesn't have it |
 | Format | 48 000 Hz, 16 bit, mono, one output and one input |
 | Controls | none: no volume and no mute that could be set wrong |
-| Clock | the device's own. It steers the computer through the feedback endpoint, so its buffer neither runs dry nor overflows |
+| Clock | the computer's. The device follows its rate slowly (time constant about 0.25 s), so nothing runs dry or overflows, and packets handled up to some ms late don't move the edges. So it needs no feedback endpoint, which the systems treat differently |
+| Terminals | line connectors, not a speaker and a microphone, so that the computer doesn't choose them for its own sounds (H6) |
 
 Half a wave is 6 samples at 4 kHz and 12 at 2 kHz. `sde` already uses any sound card by its name and at its own rate.
 
@@ -301,15 +302,16 @@ Half a wave is 6 samples at 4 kHz and 12 at 2 kHz. `sde` already uses any sound 
 - The time of an edge is interpolated between the two samples around zero, and output with a fixed delay of about
   10 ms.
 - **XIN moves only while the cassette is on** (after select 10, until 00). Otherwise sounds of the computer are
-  discarded. XIN goes low after 5 ms without an edge.
-- While sound is playing, the input to the computer is silent: the Sharp repeats the tape on XOUT.
+  discarded. XIN goes low after 0.8 ms without an edge. This is less than the 1 ms that starts a select (§4.2), because
+  the Sharp repeats XIN on XOUT [ROM].
+- The input to the computer isn't muted meanwhile. A recording made during `CLOAD` shows what the Sharp received.
 
 ### 7.3 CSAVE: Sharp to computer
 
 - A sample is the share of its 20.8 µs during which XOUT was high, scaled to ±50 %. This keeps the edges' times, which
   `sde` interpolates.
-- It is recorded only while the cassette is on and no select is under way. After 5 ms without an edge the samples are
-  zero.
+- It is recorded only while the cassette is on and no select is under way. After 0.8 ms without an edge the samples are
+  zero, so of a select there is only a short click. The samples come 5 ms after the edges.
 
 ### 7.4 What `sde` can add
 
@@ -334,14 +336,15 @@ is the current one.
 | Drive | C++ | §5: frames, open files, `INPUT#` items | Calc-U-1403: `Ce140fDrive` |
 | File store | C++ | an interface with §6.4's operations; in v1 one implementation, over USB | new; takes the place of `Ce140fVolume` |
 | Messages | C++ | §6: frames and messages | new |
-| Tape | C++ and PIO | §7 | new |
+| Tape | C++ | §7 | new |
 | Messages, disks (folder, floppy image, temporary), conversion, printer text | Rust | the computer's side | new, in `sharpdx-io` |
 
 - **Why C++ and not Rust:** Calc-U-1403's drive is C++, uses the standard library only, and is tested against the real
   ROM. `sde` needs no drive logic, so a Rust firmware would share only the messages with it.
 - **The messages exist twice,** in C++ and in Rust. One file of test frames, with their bytes, is checked by both.
 - The drive and the messages build and run their tests on the computer, without a Pico.
-- The port runs on one core, USB on the other. PIO times the edges of XOUT and XIN, so USB can't disturb them.
+- The port runs on one core, USB on the other. The port's core also times the edges of XOUT
+  and XIN. It comes round every few µs and USB can't disturb it, so no PIO is needed: half a wave has at least 125 µs.
 
 ### 8.2 What changes in Calc-U's code
 
@@ -381,7 +384,7 @@ Their rules stay, so that an older Pico works too.
 | Build | `PICO_BOARD=pico` |
 | Arithmetic | the RP2040 has no floating-point unit: sound is calculated with integers |
 | GP23 | stays low, its default: the voltage regulator's normal setting |
-| GP25 | the LED: the busy lamp of the CE-140F while a disk is served, until 3 s after the last access |
+| GP25 | the LED: the busy lamp of the CE-140F while a disk is served, until 3 s after the last access. While the cassette is on it shows the tape's tone instead, either way: lit at 4 kHz (lead-in, 1 bits), dark at 2 kHz (0 bits) and in silence |
 | GP26 to GP29 | unlike the others they have a diode to 3.3 V [DS], so none of them may be an input from the Sharp |
 | A Pico 2 or Pico 2 W with stepping A2 | **doesn't work in this circuit**: erratum E9 needs 8.2 kΩ or less to ground at each input |
 
@@ -400,9 +403,9 @@ Each step ends with a test that must pass before the next.
 | Step | Build | Passes when |
 |---|---|---|
 | 0 | measure the Sharp, with fresh and with used batteries | pin 2 to pin 3, and BUSY and XOUT high, are between 4.0 V and 6.0 V. Their high is within 0.5 V of pin 2, also with 100 kΩ from the line to pin 3. Pin 2 to pin 3 is done: 5.5 to 5.72 V on three models |
-| 1 | a bare Pico H with one wire from GP13 to GP18: serial port and sound card | The probe loads the firmware and shows its log. macOS, Windows and Linux show both. Sound played comes back through the wire, and `sde` decodes it. Ten minutes of sound play without a gap on each system: they differ in how they treat the feedback endpoint |
+| 1 | a bare Pico H with one wire from GP13 to GP18: serial port and sound card | The probe loads the firmware and shows its log. macOS, Windows and Linux show both. Sound played comes back through the wire, or inside the firmware with `SOUND_LOOP`, and `sde` decodes it. Ten minutes of sound play without a gap on each system. Done on macOS with `SOUND_LOOP`, 2026-12-21: a 22 KB program came back unchanged, with serial traffic at the same time |
 | 2 | the circuit without the Sharp | with a meter at J1, every data line shows a little under 5 V and 0 V as driven, and 0 V when released. Released, and with 10 kΩ from 5 V to the line, it reads high. ACK wired to BUSY and XIN wired to XOUT read back what is driven |
-| 3 | select and cassette | `CLOAD` and `CSAVE` of a 1 KB and a 16 KB program, ten times each, on a PC-1403 and a PC-1401, with today's `sde` |
+| 3 | select and cassette | `CLOAD` and `CSAVE` of a 1 KB and a 16 KB program, ten times each, on a PC-1403 and a PC-1401, with today's `sde`. Done once each, 2026-12-21: `CLOAD` of 16 KB on a PC-1403 and of 8 KB on a PC-1402, checked by the programs' own sums; both ways with 539 bytes on a PC-1403. Open: a long `CSAVE`, `CSAVE` on a PC-1402, the repeats |
 | 4 | printer | `LPRINT` and `LLIST` on both. All 256 codes arrive with the raw print program of `CE-126P.md`. Printing without a listener, then listening |
 | 5 | drive | the transcripts of the CE-140F spec (§4.5, §5.2, §7.2) as tests on the Mac, then its §8 on a PC-1403 |
 | 6 | disturbances | BRK in the middle of every command. USB unplugged during `LOAD` and `SAVE`. `sde` ended, the Mac asleep. Then a correct command works at once, and no file is damaged |
@@ -411,12 +414,12 @@ Each step ends with a test that must pass before the next.
 
 | # | Question | Until then |
 |---|---|---|
-| H1 | What level does the Sharp need on ACK, XIN and the data lines? No source gives it; the buffer gives 5.17 V [HW] | a PC-1403 with 5.1 V and a PC-1402 with 5.7 V accept it on ACK, the PC-1403 also on the four data lines [HW]. XIN is still to be tried. If it isn't enough, transistors that switch pin 2 to the line, as in the real CE-140F |
+| H1 | What level does the Sharp need on ACK, XIN and the data lines? No source gives it; the buffer gives 5.17 V [HW] | a PC-1403 with 5.1 V and a PC-1402 with 5.7 V accept it on ACK, both also on XIN (`CLOAD`), the PC-1403 also on the four data lines [HW]. If it isn't enough on another model, transistors that switch pin 2 to the line, as in the real CE-140F |
 | H2 | How strong are the Sharp's outputs? On a PC-1403 with 5.1 V at rest DOUT falls to 3.8 V during a select and XOUT to about 4.25 V, whatever the load; this is enough. A PC-1402 with 5.7 V has ample margin | measure DOUT at the Pico on a PC-1360 too, during a select: at least 2.0 V |
-| H3 | A name for the device. It is what the sound settings and `sde config` show | "Sharp Pocket Interface" |
+| H3 | Names. The sound card's is what the sound settings and `sde config` show | the device "Sharp Pocket Interface", its sound card "Calc-U Audio" |
 | H4 | A USB vendor and product ID | pid.codes' test ID 1209:0001; before others build it, one from [pid.codes](https://pid.codes) |
 | H5 | The connector: 2.5 mm pitch, 11 pins | 2.54 mm pins are off by 0.2 mm at each end if centred. Try |
-| H6 | Does macOS ever choose a newly connected sound card as its default output? | §7.2 keeps its sounds from the Sharp except during `CLOAD` |
+| H6 | Does macOS ever choose a newly connected sound card as its default output? | it didn't on 2026-12-21 (one Mac). §7.2 also keeps its sounds from the Sharp except while the cassette is on |
 | H7 | The licence | decided: GPL 3 or later, as Sharp-Data-Exchange ([LICENSE](LICENSE)) |
 | H8 | How does the firmware get Calc-U's drive code? | decided: it stays in Calc-U as a library of its own, and this repository takes a pinned copy ([Code-Sharing](Code-Sharing.md)) |
 

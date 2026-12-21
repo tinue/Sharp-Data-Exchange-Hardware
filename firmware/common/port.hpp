@@ -46,6 +46,8 @@ public:
     void holdPrinter(std::uint64_t until) { printer_.busyUntil(until); }
     // Bytes of the drive for the Sharp.
     void answer(const std::vector<std::uint8_t>& bytes) { disk_.send(bytes); }
+    // From select 10 to select 00.
+    bool cassetteOn() const { return cassetteOn_; }
     // Goes up whenever XOUT rises: what the drive was doing for the Sharp has ended.
     std::uint32_t turn() const { return turn_; }
 
@@ -81,7 +83,7 @@ private:
         printerBits_ = 0;
         send_({Event::Kind::PrinterByte, byte});
     }
-    void remote(bool) override {}
+    void remote(bool on) override { cassetteOn_ = on; }
 
     void (*send_)(const Event&);
     c1403::Ce126pWire printer_{*this, kClock, kStartUs};
@@ -92,4 +94,5 @@ private:
     bool printing_ = false;
     std::uint8_t printerBits_ = 0;   // of the byte under way
     std::uint32_t turn_ = 0;
+    bool cassetteOn_ = false;
 };

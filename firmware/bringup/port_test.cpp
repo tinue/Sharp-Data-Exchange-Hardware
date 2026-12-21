@@ -139,6 +139,15 @@ int main() {
         }
         CHECK(events.empty());
     }
+    {   // The cassette: on from 10 to 00, whatever comes between.
+        Sharp s;
+        CHECK(!s.port.cassetteOn());
+        for (const auto& [code, on] : {std::pair{0x10, true}, {0x0F, true}, {0x00, false}, {0x20, false}}) {
+            s.select(static_cast<std::uint8_t>(code), false);
+            CHECK(s.port.cassetteOn() == on);
+            s.run(9000);
+        }
+    }
     {   // The Sharp gives up without seeing ACK.
         Sharp s;
         s.start(true);

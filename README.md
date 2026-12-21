@@ -1,7 +1,7 @@
 # Sharp-Data-Exchange-Hardware
 
 The Sharp Pocket Interface is a small device between the 11-pin port of a Sharp pocket computer and a USB port. To a
-PC-1403 it is a CE-140F disk drive and a CE-126P printer. The files are on your computer, where
+PC-1403 it is a CE-140F disk drive, a CE-126P printer and its cassette interface. The files are on your computer, where
 [Sharp-Data-Exchange](https://github.com/tinue/Sharp-Data-Exchange) (`sde`) serves them. This repository has the
 interface's schematic, wiring, firmware and specification.
 
@@ -27,7 +27,7 @@ build the firmware yourself.
 |---|---|
 | Disk drive | works on a PC-1403: `LOAD`, `SAVE`, `FILES`, `COPY` and data files. The PC-1360 has the lines for it too, but hasn't been tried. The PC-1401, PC-1402 and PC-1421 have no lines for a drive in their port |
 | Printer | works on a PC-1403 and a PC-1402 |
-| Cassette, as a USB sound card | specified, not built |
+| Cassette, as a USB sound card | `CLOAD` works on a PC-1403 (16 KB program) and a PC-1402 (8 KB). `CSAVE` works on a PC-1403, tried with a short program |
 
 Only macOS has been tried on the computer's side. The firmware uses a USB ID meant for tests (1209:0001), so don't
 distribute devices with it.
@@ -44,6 +44,8 @@ computer, then into USB. It needs no driver.
 | `sde get -d pc1403` | receives one program, which the pocket computer saves with `SAVE "X:FILE"` |
 | `sde drive host:<folder>:` | serves a folder as drive `X:` until you press Ctrl-C |
 | `sde printer` | shows what the pocket computer prints |
+| `sde put -d pc1403 -p "Calc-U Audio" sum.bas` | plays the program as a tape, for `CLOAD` |
+| `sde get -d pc1403 -p "Calc-U Audio"` | records the tape of a `CSAVE` |
 
 The [Sharp-Data-Exchange Manual](https://github.com/tinue/Sharp-Data-Exchange/blob/main/docs/manual.md) describes the
 commands and their options.
@@ -72,7 +74,7 @@ the two, even through the computer's USB ground, shorts the Sharp's batteries. R
 | `hardware/schematic.py` | the design itself: checks the circuit and writes the schematic, the breadboard and the wiring (`uv run --no-project hardware/schematic.py`) |
 | [hardware/Perfboard.md](hardware/Perfboard.md) | the same circuit to solder on a 7 x 9 cm dot board: every hole and wire, in building order. Not built yet |
 | `hardware/perfboard.py` | that board's design: checks it against the circuit and writes `Perfboard.md` and its two drawings (`uv run --no-project hardware/perfboard.py`) |
-| [firmware/interface](firmware/interface/README.md) | the firmware: USB serial, the printer and the disk drive |
+| [firmware/interface](firmware/interface/README.md) | the firmware: the printer and the disk drive over USB serial, the cassette as a USB sound card |
 | [firmware/bringup](firmware/bringup/README.md) | a test firmware for the breadboard: every line by hand, the Sharp's device select, what it prints, and a disk in memory |
 | `firmware/common/` | the breadboard's pins and the port, used by both firmwares |
 | `firmware/port11/` | the port code shared with [Calc-U](https://github.com/tinue/Calc-U), a pinned copy fetched by `firmware/port11.sh`. Not edited here |
