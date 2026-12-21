@@ -73,7 +73,9 @@ the two, even through the computer's USB ground, shorts the Sharp's batteries. R
 | [hardware/Wiring.md](hardware/Wiring.md) | parts, the wiring pin by pin, and every hole on the breadboard |
 | `hardware/schematic.py` | the design itself: checks the circuit and writes the schematic, the breadboard and the wiring (`uv run --no-project hardware/schematic.py`) |
 | [hardware/Perfboard.md](hardware/Perfboard.md) | the same circuit to solder on a 7 x 9 cm dot board: every hole and wire, in building order. Not built yet |
-| `hardware/perfboard.py` | that board's design: checks it against the circuit and writes `Perfboard.md` and its two drawings (`uv run --no-project hardware/perfboard.py`) |
+| [hardware/Perfboard-Long.md](hardware/Perfboard-Long.md) | the same again on a long, narrow dot board, 36 x 117 mm, shaped like the breadboard. Not built yet |
+| `hardware/perfboard.py`, `hardware/perfboard_long.py` | the two dot boards' designs. Each writes its page and its two drawings (`uv run --no-project hardware/perfboard.py`) |
+| `hardware/dotboard.py` | what both share: the check against the circuit, the drawings and the page |
 | [firmware/interface](firmware/interface/README.md) | the firmware: the printer and the disk drive over USB serial, the cassette as a USB sound card |
 | [firmware/bringup](firmware/bringup/README.md) | a test firmware for the breadboard: every line by hand, the Sharp's device select, what it prints, and a disk in memory |
 | `firmware/common/` | the breadboard's pins and the port, used by both firmwares |
