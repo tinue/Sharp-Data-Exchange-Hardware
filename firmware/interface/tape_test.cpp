@@ -110,20 +110,38 @@ static void test() {
         d.run(Samples(4800, 20000));
         CHECK(d.xin.size() == 2 && d.xin[0].high && d.xin[1].time - d.xin[0].time < 900);
     }
-    {   // The LED: lit at 4 kHz, dark at 2 kHz and in silence, also with the Sharp's repeat 60 µs later.
+    {   // The LED, also with the Sharp's repeat 60 µs later: lit in the leader, dark in silence, and
+        // in data it blinks slowly enough to see.
         for (const unsigned repeat : {0u, 60u}) {
             Lamp lamp;
-            auto run = [&, now = std::uint64_t{1'000'000}](unsigned wave) mutable {
-                unsigned lit = 0, steps = 0;
-                for (const std::uint64_t start = now; now < start + 20'000; now += 5) {
+            std::uint64_t now = 1'000'000;
+            std::vector<Edge> changes;
+            const auto tone = [&](unsigned wave, unsigned micros) {
+                for (const std::uint64_t start = now; now < start + micros; now += 5) {
                     const std::uint64_t t = now - start;
                     const bool high = wave && (t % wave < wave / 2 || (t >= repeat && (t - repeat) % wave < wave / 2));
-                    const bool on = lamp.step(now, high);
-                    if (t >= 2000) { lit += on; ++steps; }
+                    const bool lit = lamp.step(now, high);
+                    if (lit != (!changes.empty() && changes.back().high)) changes.push_back({now, lit});
                 }
-                return lit == steps ? 1 : lit ? -1 : 0;
             };
-            CHECK(run(250) == 1 && run(500) == 0 && run(250) == 1 && run(0) == 0);
+            tone(250, 500'000);
+            CHECK(changes.size() == 1 && changes[0].high && changes[0].time < 1'001'000);
+            const std::uint64_t data = now;
+            for (int i = 0; i < 400; ++i) {   // a start bit, four bits, a stop bit
+                tone(500, 2000);
+                for (int bit = 0; bit < 4; ++bit) tone(std::rand() % 2 ? 250 : 500, 2000);
+                tone(250, 2000);
+            }
+            const double seconds = static_cast<double>(now - data) / 1e6;
+            const double blinks = static_cast<double>(changes.size()) / 2 / seconds;
+            CHECK(blinks > 8 && blinks < 13.4);
+            for (std::size_t i = 1; i + 1 < changes.size(); ++i)
+                CHECK(changes[i + 1].time - changes[i].time >= (changes[i].high ? Lamp::kLit : Lamp::kDark));
+            tone(250, 100'000);
+            CHECK(changes.back().high);
+            tone(0, 100'000);
+            CHECK(!changes.back().high);
+            if (!repeat) std::printf("LED: %.1f blinks/s in data\n", blinks);
         }
     }
     {   // A level's share: high for a quarter of a sample's time.

@@ -16,7 +16,8 @@ restarts a running interface so that `picotool` finds it.
 With a disk in the drive, the LED is the CE-140F's busy lamp: lit from an access until three seconds after the last one,
 as long as the real drive's motor runs. Without a disk it blinks once every two seconds, and stays on while a program
 listens. While the Sharp has the cassette on, it shows the tape instead: lit by the high tone (the lead-in and 1 bits),
-dark at the low one (0 bits) and in silence.
+dark at the low one (0 bits) and in silence. A low tone keeps it dark for 50 ms, and it is then lit for 25 ms or more,
+for single bits are too short to see: it is steady in the lead-in and flickers in the data.
 
 The debug probe's serial port shows a log (115200 baud): each select, and what went wrong.
 

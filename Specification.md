@@ -384,7 +384,7 @@ Their rules stay, so that an older Pico works too.
 | Build | `PICO_BOARD=pico` |
 | Arithmetic | the RP2040 has no floating-point unit: sound is calculated with integers |
 | GP23 | stays low, its default: the voltage regulator's normal setting |
-| GP25 | the LED: the busy lamp of the CE-140F while a disk is served, until 3 s after the last access. While the cassette is on it shows the tape's tone instead, either way: lit at 4 kHz (lead-in, 1 bits), dark at 2 kHz (0 bits) and in silence |
+| GP25 | the LED: the busy lamp of the CE-140F while a disk is served, until 3 s after the last access. While the cassette is on it shows the tape's tone instead, either way: lit at 4 kHz (lead-in, 1 bits), dark at 2 kHz (0 bits) and in silence. Once changed it stays dark for 50 ms or lit for 25 ms at least, for a bit of 2 ms can't be seen |
 | GP26 to GP29 | unlike the others they have a diode to 3.3 V [DS], so none of them may be an input from the Sharp |
 | A Pico 2 or Pico 2 W with stepping A2 | **doesn't work in this circuit**: erratum E9 needs 8.2 kΩ or less to ground at each input |
 

@@ -136,23 +136,33 @@ private:
 };
 
 // The LED: lit by the 4 kHz tone (the leader and 1 bits), dark at 2 kHz (0 bits) and without a tone.
+// A bit takes 2 ms, too short to see: so each change lasts a while, dark longer than lit.
 class Lamp {
 public:
+    static constexpr std::uint64_t kDark = 50'000, kLit = 25'000;   // µs, at least
+
     // Call it all the time, with the line's level.
     bool step(std::uint64_t now, bool high) {
         if (high && !was_) {
-            lit_ = now - rose_ < kBetween;
+            const bool fast = now - rose_ < kBetween;
             rose_ = now;
+            if (fast != lit_ && now - changed_ >= (lit_ ? kLit : kDark)) change(now);
         }
         was_ = high;
-        if (now - rose_ >= kQuiet) lit_ = false;
+        if (lit_ && now - rose_ >= kQuiet) change(now);
         return lit_;
     }
 
 private:
     static constexpr std::uint64_t kBetween = 375;   // µs: a wave has 250 at 4 kHz, 500 at 2 kHz
+
+    void change(std::uint64_t now) {
+        lit_ = !lit_;
+        changed_ = now;
+    }
+
     bool was_ = false, lit_ = false;
-    std::uint64_t rose_ = 0;
+    std::uint64_t rose_ = 0, changed_ = 0;
 };
 
 } // namespace tape
