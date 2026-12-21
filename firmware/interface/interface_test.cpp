@@ -461,7 +461,7 @@ int main(int, char** argv) {
         CHECK(p.got.empty());
         p.send(usb::kHello, 5, {1});
         CHECK(p.got.size() == 1 && p.got[0].type == 0x81 && p.got[0].id == 5);
-        CHECK(p.got[0].body == (Bytes{0, 1, 0, 4, 0, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8}));
+        CHECK(p.got[0].body == (Bytes{0, 1, 0, 5, 0, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8}));
         p.send(0x22, 6, {});
         CHECK(p.got.size() == 2 && p.got[1].type == 0xA2 && p.got[1].id == 6 && p.got[1].body == Bytes{0x19});
         p.send(usb::kUpdate, 7, {'N', 'O', 'N', 'E'});
@@ -517,6 +517,40 @@ int main(int, char** argv) {
         p.space = 4096;
         for (int i = 0; i < 100; ++i) p.device->poll(sent + 200'000);
         CHECK(!p.device->full());
+    }
+    {   // The cassette: each change once, to who asks for it, and one that is on already at once.
+        Program p;
+        const auto told = [&p] {
+            for (int i = 0; i < 3; ++i) p.device->poll(0);
+            Bytes out;
+            for (const Message& m : p.got)
+                if (m.type == usb::kCassette) {
+                    CHECK(m.body.size() == 1);
+                    out.push_back(m.body[0]);
+                }
+            p.got.clear();
+            return out;
+        };
+        p.start(true);
+        p.device->cassette(true);
+        CHECK(told().empty());
+        p.send(usb::kListen, 3, {3});
+        CHECK(told() == Bytes{1});
+        p.send(usb::kListen, 4, {3});   // the question after a silence
+        CHECK(told().empty());
+        p.space = 100;                  // no room: later
+        p.device->cassette(false);
+        CHECK(told().empty());
+        p.space = 4096;
+        CHECK(told() == Bytes{0});
+        p.device->cassette(true);
+        CHECK(told() == Bytes{1});
+        p.send(usb::kHello, 5, {1});    // the next program starts afresh
+        p.got.clear();
+        CHECK(told().empty());
+        p.send(usb::kListen, 6, {2});
+        CHECK(told() == Bytes{1});
+        CHECK(!p.device->listening());  // to the printer
     }
     testDrive();
     std::puts("ok");

@@ -92,6 +92,7 @@ struct Serial final : Interface::Out {
         interface->connected(tud_cdc_connected());
         while (interface->ready() && tud_cdc_available()) interface->received(static_cast<std::uint8_t>(tud_cdc_read_char()));
         printerFull = interface->full();
+        interface->cassette(cassetteNow);
         interface->poll(time_us_64());
         showLamp();
     }

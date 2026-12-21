@@ -1,6 +1,6 @@
 # Sharp 11-pin port to USB: specification, v1
 
-Status: 2026-12-21. The printer and the disk drive work on a PC-1403. `CLOAD` works on a PC-1403 and a PC-1402, `CSAVE` too, with 8 KB on the PC-1402 and a short program on the PC-1403; §9 step 3 is not finished. The printer works on a PC-1261 too; the cassette of the PC-1245 to PC-1262 is tested only with their ROMs in an emulator. Open points are in §10.
+Status: 2026-12-21. The printer and the disk drive work on a PC-1403. `CLOAD` works on a PC-1403 and a PC-1402, `CSAVE` too, with 8 KB on the PC-1402 and a short program on the PC-1403; §9 step 3 is not finished. The printer works on a PC-1261 too; so does its cassette, both ways, with a short program. Open points are in §10.
 
 Marks: **[ROM]** and **[HW]** facts come from the documents below. **[DS]** is a chip's datasheet. **[Choice]** is
 decided here. **[Assumed]** must be checked on hardware.
@@ -27,7 +27,7 @@ This document doesn't repeat them. Where it differs from one of them without say
 | PC-1403, PC-1403H, PC-1360 | yes | yes | yes |
 | PC-1401, PC-1402 | no: their port lacks IO1 and IO2 | yes | yes |
 | PC-1421 | no | should work like the PC-1401 [Assumed] | same |
-| PC-1245 to PC-1262 | no | yes, by SEL1 and SEL2 (§4.5): a PC-1261 [HW], the others [Assumed] | the switch and the sound, yes (§4.5) [Assumed]. What `sde` makes of their tapes is a matter of its own |
+| PC-1245 to PC-1262 | no | yes, by SEL1 and SEL2 (§4.5): a PC-1261 [HW], the others [Assumed] | yes (§4.5): a PC-1261 [HW], the others [Assumed]. `sde` has no such device yet: a two-line program came with `-d pc1401` and went back with `-d pc1403` |
 
 ## 2. Who does what
 
@@ -195,7 +195,7 @@ CE-140F spec, §4 and §5, complete, with these points:
 | Number of drives | one or two, as `sde` says with `DRIVES` (§6.3); one until then |
 | X:, and Y: with two drives | what `sde` serves there: a host drive, a floppy image or the temporary disk of a `put` or `get`. The firmware doesn't know which. A drive with nothing in it gives 15 |
 | Y: with one drive | there is no Y:, as with a real CE-140F. Y: means the disk in X:, and a `COPY` between the two letters asks for the other disk (below) |
-| `INIT` | 1A, refused |
+| `INIT` | not supported: 1A, so the Sharp shows ERROR 8 and nothing is changed. Making a new, empty floppy image is a matter for the program |
 | `OPEN … FOR INPUT` | the file as it was at `OPEN`. Later changes on the computer don't show |
 | `OPEN … FOR OUTPUT` / `APPEND` | written to a new file, which replaces the old one at `CLOSE`. `APPEND` starts with the old content |
 | `SAVE` | the same. The last status is sent only after `COMMIT` (§6.4) succeeded |
@@ -248,7 +248,7 @@ COBS( type:1  id:2  body:0…512  crc:2 )  00
 |---|---|---|---|
 | 01 | `HELLO` | protocol version:1 | protocol version:1, firmware version:3, hardware version:1, stores:1 (bit 0 USB, bit 1 card), serial number:8 |
 | 02 | `SERVE` | drive:1 (0 X:, 1 Y:), on:1 | –. On puts a disk into the drive, off takes it out. Y: with one drive: 15 |
-| 03 | `LISTEN` | events:1 (bit 0 printer, bit 1 cassette, bit 2 drive activity, bit 3 log) | – |
+| 03 | `LISTEN` | events:1 (bit 0 printer, bit 1 cassette) | – |
 | 04 | `UPDATE` | `55 50 44 54` | –; the device then restarts as the Pico's USB drive for a `.uf2` |
 | 05 | `DRIVES` | count:1 (1 or 2) | –. 1 after `HELLO`. Only while nothing is served |
 
@@ -300,8 +300,9 @@ No reply. Sent only if asked for with `LISTEN`.
 |---|---|---|
 | 40 | `PRINT` | dropped:4 (bytes lost before these), then the codes as the Sharp sent them, with 0D, 0E, 0F; 0 and O of the older Sharps as F0 and 30 (§4.5) |
 | 41 | `CASSETTE` | on:1 |
-| 42 | `DRIVE` | command:1, status:1, name:11 or empty |
-| 43 | `LOG` | level:1, UTF-8 text |
+
+`CASSETTE` follows the remote relay of a real CE-126P: on with select 10 or SEL1 alone, off with select 00 or SEL1 low. It
+comes at each change, and right after `LISTEN` if the cassette is on already.
 
 ### 6.6 Example
 
@@ -426,7 +427,7 @@ Their rules stay, so that an older Pico works too.
 **Debugging.** A debug probe in the DEBUG socket (SWD) loads the firmware and sets breakpoints, without BOOTSEL. Text
 output goes to the UART on GP0 and GP1, not to USB: the USB serial port carries only the frames of §6.
 
-- The debug build writes its log to the UART. `LOG` events (§6.5) stay available without a probe.
+- The debug build writes its log to the UART. Nothing of it goes to USB.
 - The log must never block the port's core: its text goes through a buffer, and what doesn't fit is dropped and counted.
 - A breakpoint stops the handshake. The Sharp then runs into its time-out, and USB may disconnect. For timing, use the
   log, not breakpoints.

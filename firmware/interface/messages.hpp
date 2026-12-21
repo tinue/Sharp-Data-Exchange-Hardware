@@ -32,6 +32,7 @@ enum Type : std::uint8_t {
     kProtect = 0x29,
     kFree = 0x2A,
     kPrint = 0x40,
+    kCassette = 0x41,
     kReply = 0x80,   // added to the request's type
 };
 constexpr std::uint8_t kOk = 0x00, kNoDisk = 0x15, kUnknown = 0x19, kRefused = 0x1A, kFailed = 0x1D;

@@ -27,7 +27,7 @@ build the firmware yourself.
 |---|---|
 | Disk drive | works on a PC-1403: `LOAD`, `SAVE`, `FILES`, `COPY` and data files. The PC-1360 has the lines for it too, but hasn't been tried. The PC-1401, PC-1402 and PC-1421 have no lines for a drive in their port |
 | Printer | works on a PC-1403, a PC-1402 and a PC-1261. The PC-1245 to PC-1262 select it in the same way, but only the PC-1261 has been tried |
-| Cassette, as a USB sound card | `CLOAD` works on a PC-1403 (16 KB program) and a PC-1402 (8 KB). `CSAVE` works on a PC-1402 (8 KB) and a PC-1403 (short program) |
+| Cassette, as a USB sound card | `CLOAD` works on a PC-1403 (16 KB program) and a PC-1402 (8 KB). `CSAVE` works on a PC-1402 (8 KB) and a PC-1403 (short program). Both work on a PC-1261 with a short program, `sde` taking it for a PC-1401 (`get`) or a PC-1403 (`put`) |
 
 Only macOS has been tried on the computer's side. The firmware uses a USB ID meant for tests (1209:0001), so don't
 distribute devices with it.

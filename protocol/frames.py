@@ -57,6 +57,7 @@ EXAMPLES = [
     ("its reply: the disk is full", 0xA5, 6, b"\x13"),
     ("PRINT, nothing dropped: a line HELLO 0O 123 as a PC-1403 sends it", 0x40, 0, bytes(4) + line + b"\x0d"),
     ("PRINT, 70000 bytes dropped before it", 0x40, 0x0100, (70000).to_bytes(4, "little") + b"\x0f"),
+    ("CASSETTE: on", 0x41, 8, b"\x01"),
     ("an unknown request is refused with 19", 0xFE, 0xFFFF, b"\x19"),
     ("an empty body", 0x10, 3, b""),
     ("249 bytes and no 00: a COBS block of exactly 254", 0x41, 0x0101, b"\x55" * 249),

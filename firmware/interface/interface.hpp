@@ -13,7 +13,7 @@
 class Interface {
 public:
     static constexpr std::uint8_t kProtocol = 1, kHardware = 1;
-    static constexpr std::array<std::uint8_t, 3> kFirmware = {0, 4, 0};
+    static constexpr std::array<std::uint8_t, 3> kFirmware = {0, 5, 0};
     static constexpr std::size_t kKept = 32768;         // printer codes kept with nobody listening
     static constexpr std::size_t kHold = kKept - 2048;  // the Sharp waits from here on; the rest is for what is under way
     static constexpr std::uint32_t kLongest = 100'000;  // µs until a line without its 0D is sent
@@ -60,11 +60,17 @@ public:
         kept_[(start_ + size_++) % kKept] = code;
         if (code == 0x0D) lineEnded_ = true;
     }
+    // The Sharp switched the cassette recorder's motor on or off.
+    void cassette(bool on) { cassette_ = on; }
     // The Sharp must wait: the program doesn't read fast enough.
     bool full() const { return listening_ && size_ >= kHold; }
 
     // Sends what is due. Call it all the time.
     void poll(std::uint64_t now) {
+        if (cassetteWanted_ && cassette_ != cassetteTold_ && ready()) {
+            const std::uint8_t on = cassetteTold_ = cassette_;
+            send(usb::kCassette, nextId_++, &on, 1);
+        }
         if (!listening_ || !size_ || !ready()) return;
         if (!lineEnded_ && size_ < kCodes && now - oldest_ < kLongest) return;
         std::array<std::uint8_t, usb::kMaxBody>& body = printBody_;
@@ -157,7 +163,11 @@ private:
         }
         if (f.type >= usb::kReply) return;
         std::uint8_t status = usb::kOk;
-        if (is(usb::kListen, 1)) listening_ = f.body[0] & 1;
+        if (is(usb::kListen, 1)) {
+            listening_ = f.body[0] & 1;
+            cassetteWanted_ = f.body[0] & 2;
+            if (!cassetteWanted_) cassetteTold_ = false;   // asked for again, one that is on is told
+        }
         else if (is(usb::kUpdate, 4) && !std::memcmp(f.body, "UPDT", 4)) update_ = true;
         else if (is(usb::kServe, 2) && f.body[0] < 2 && f.body[1] < 2) return order({Order::Kind::Serve, f.id, f.body[0], f.body[1]});
         else if (is(usb::kDrives, 1) && (f.body[0] == 1 || f.body[0] == 2)) return order({Order::Kind::Drives, f.id, 0, f.body[0]});
@@ -167,7 +177,7 @@ private:
 
     // Nothing of what the program before had asked for is left.
     void startAfresh() {
-        listening_ = false;
+        listening_ = cassetteWanted_ = cassetteTold_ = false;
         ++session_;
         orderCount_ = 0;
         order({Order::Kind::TakeAllOut});
@@ -187,6 +197,7 @@ private:
     std::array<std::uint8_t, 8> serial_;
     usb::FrameReader reader_;
     bool connected_ = false, hello_ = false, listening_ = false, update_ = false;
+    bool cassette_ = false, cassetteWanted_ = false, cassetteTold_ = false;
     std::uint16_t nextId_ = 0;
     std::array<std::uint8_t, usb::kMaxFrame> frame_;   // here and not on the stack, which is small
     std::array<std::uint8_t, usb::kMaxBody> printBody_;
