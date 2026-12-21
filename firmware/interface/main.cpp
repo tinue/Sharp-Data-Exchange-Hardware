@@ -1,6 +1,6 @@
-// The interface's firmware (Specification): the printer and the disk drive, to
-// sde over USB, and the cassette as a USB sound card. Core 1 runs the port to the Sharp and nothing else. Core 0 runs
-// USB and the drive's commands, which wait for sde's answers. Between them are
+// The interface's firmware (Specification): the printer, to sde over USB, the disk drive, with files from
+// sde or from an SD card, and the cassette as a USB sound card. Core 1 runs the port to the Sharp and nothing else.
+// Core 0 runs USB and the drive's commands, which wait for sde's answers. Between them are
 // what the port tells, the drive's answers, and one flag that lets the Sharp wait.
 // The log goes to the UART on GP0 (the debug probe shows it).
 
@@ -15,8 +15,10 @@
 #include "tusb.h"
 
 #include "board.hpp"
+#include "card_volume.hpp"
 #include "drive.hpp"
 #include "interface.hpp"
+#include "sd_card.hpp"
 #include "sound_card.hpp"
 
 namespace {
@@ -116,6 +118,31 @@ void answerSharp(std::uint32_t turn, const std::vector<std::uint8_t>& bytes) {
     }
 }
 
+// The SD card.
+struct Card final : LocalDisk {
+    static constexpr std::uint32_t kClock = 4'000'000;   // the breadboard's wires did 12.5 MHz
+    bool cardIn = false;
+
+    bool changed() override { return cardIn ? !sdCard.stillIn() : start(); }
+    std::unique_ptr<c1403::Ce140fVolume> disk() override {
+        cardIn = sdCard.stillIn() || start();   // it may have changed while a program served
+        if (!cardIn) {
+            printf("no card: %s\n", sdCard.error());
+            return nullptr;
+        }
+        auto card = std::make_unique<CardVolume>();
+        printf("card, %lu MB%s\n", static_cast<unsigned long>(sdCard.blocks() / 2048), card->formatted() ? "" : ": no FAT file system");
+        return card;
+    }
+
+private:
+    static bool start() {
+        if (!sdCard.start()) return false;
+        sdCard.setClock(kClock);
+        return true;
+    }
+};
+
 void log(const Event& e) {
     if (e.kind == Event::Kind::Select && !e.select.complete)
         printf("select aborted after %u bits, %lu us\n", e.select.bits, static_cast<unsigned long>(e.select.micros));
@@ -160,9 +187,10 @@ int main() {
     static Serial serial;
     static Interface interface(serial, serialNumber());
     serial.interface = &interface;
+    static Card card;
     static Drive drive(
         interface, [](const std::vector<std::uint8_t>& bytes) { answerSharp(serial.turn, bytes); },
-        [](const std::string& line, std::uint8_t) { printf("%s\n", line.c_str()); });
+        [](const std::string& line, std::uint8_t) { printf("%s\n", line.c_str()); }, &card);
     serial.drive = &drive;
     tusb_init();
     static std::uint32_t stack[2048];
@@ -177,7 +205,10 @@ int main() {
             serial.turn = t.turn;
             // Select 45, power-off: the files are closed whatever the Sharp does next.
             serial.forSharp = t.kind != Told::Kind::Selected;
-            if (t.kind == Told::Kind::Selected) drive.link().selected(t.value);
+            if (t.kind == Told::Kind::Selected) {
+                if (t.value == c1403::Ce140fWire::kSelectDisk) drive.checkLocalDisk();
+                drive.link().selected(t.value);
+            }
             else if (t.kind == Told::Kind::Received) drive.link().received(t.value);
             else if (t.kind == Told::Kind::Drained) drive.link().drained();
             else if (t.event.kind == Event::Kind::PrinterByte) interface.printed(t.event.value, time_us_64());

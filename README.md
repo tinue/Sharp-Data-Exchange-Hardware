@@ -6,8 +6,8 @@ PC-1403 it is a CE-140F disk drive, a CE-126P printer and its cassette interface
 interface's schematic, wiring, firmware and specification.
 
 **This is a companion to Sharp-Data-Exchange, not a standalone floppy emulator.** The firmware handles the port and the
-drive's commands; `sde` has the disk. The device stores no files, has no SD card, and answers "no disk" while no `sde`
-command serves one.
+drive's commands; `sde` has the disk. While no `sde` command serves one, drive X: is an SD card, if one is wired to the Pico
+([Without `sde`](Specification.md#51-without-sde-the-sd-card)), or has no disk.
 
 ```mermaid
 flowchart LR
@@ -25,7 +25,7 @@ build the firmware yourself.
 
 | Function | State |
 |---|---|
-| Disk drive | works on a PC-1403: `LOAD`, `SAVE`, `FILES`, `COPY` and data files. The PC-1360 has the lines for it too, but hasn't been tried. The PC-1401, PC-1402 and PC-1421 have no lines for a drive in their port |
+| Disk drive | works on a PC-1403: `LOAD`, `SAVE`, `FILES`, `COPY` and data files, with files from `sde`. `LOAD`, `SAVE` and `FILES` with an SD card work too. The PC-1360 has the lines for it too, but hasn't been tried. The PC-1401, PC-1402 and PC-1421 have no lines for a drive in their port |
 | Printer | works on a PC-1403, a PC-1402 and a PC-1261. The PC-1245 to PC-1262 select it in the same way, but only the PC-1261 has been tried |
 | Cassette, as a USB sound card | `CLOAD` works on a PC-1403 (16 KB program) and a PC-1402 (8 KB). `CSAVE` works on a PC-1402 (8 KB) and a PC-1403 (short program). Both work on a PC-1261 with a short program, `sde` taking it for a PC-1401 (`get`) or a PC-1403 (`put`) |
 

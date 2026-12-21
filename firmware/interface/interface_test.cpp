@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "drive.hpp"
+#include "Port11/WholeFileVolume.hpp"
 
 #define CHECK(x) do { if (!(x)) { std::printf("line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
 
@@ -86,10 +87,11 @@ struct Served final : Program {
     std::vector<std::string> log;
     Bytes sharp;                    // what the Sharp got
     std::size_t taken = 0;
+    LocalDisk* local;
     Drive drive{*device, [this](const Bytes& b) { sharp.insert(sharp.end(), b.begin(), b.end()); },
-                [this](const std::string& l, std::uint8_t) { log.push_back(l); }};
+                [this](const std::string& l, std::uint8_t) { log.push_back(l); }, local};
 
-    Served() {
+    explicit Served(LocalDisk* localDisk = nullptr) : local(localDisk) {
         waiting = [this] { return serve(); };
         device->connected(true);
         hello();
@@ -243,6 +245,55 @@ static Bytes pattern(std::size_t n) {
     Bytes b(n);
     for (std::size_t i = 0; i < n; ++i) b[i] = static_cast<std::uint8_t>(i ? i * 7 + i / 256 : 0xFF);
     return b;
+}
+
+// Which disk is in X: the interface's own, or the program's.
+static void testLocalDisk() {
+    struct Card final : c1403::WholeFileVolume {   // with one file
+        using Error = c1403::VolumeError;
+        std::vector<c1403::VolumeEntry> list(const std::string&, Error&) override { return {{"CARD    BAS", false, 0}}; }
+        std::optional<Bytes> read(const std::string&, Error&) override { return Bytes{}; }
+        Error write(const std::string&, const Bytes&) override { return Error::None; }
+        Error remove(const std::string&) override { return Error::None; }
+        Error rename(const std::string&, const std::string&) override { return Error::None; }
+        Error setProtected(const std::string&, bool) override { return Error::None; }
+        std::uint64_t freeBytes() override { return 0; }
+        Error format() override { return Error::Refused; }
+        std::string where() const override { return {}; }
+    };
+    struct Local final : LocalDisk {
+        bool in = false, was = false;
+        int given = 0;
+        bool changed() override { return in != was; }
+        std::unique_ptr<c1403::Ce140fVolume> disk() override {
+            was = in;
+            ++given;
+            return in ? std::make_unique<Card>() : nullptr;
+        }
+    } local;
+    Served s(&local);
+    const auto files = [&] {   // the status, or how many files there are
+        s.drive.checkLocalDisk();
+        const int status = s.frame(Served::named(0x05, "X:*       .*  "));
+        return status ? -status : s.rest(2)[0];
+    };
+    s.disk[0] = {{"A       BAS", {1}}, {"B       BAS", {1}}};
+    CHECK(files() == -0x15 && files() == -0x15 && local.given == 1);   // neither: no disk
+    local.in = true;
+    CHECK(files() == 1 && files() == 1 && local.given == 2 && s.asked.empty() && !s.drive.hasDisk());
+    s.hello();   // a program that serves nothing, as `sde printer`
+    CHECK(files() == 1 && s.request(usb::kServe, {0, 0}) == 0 && files() == 1 && local.given == 2);
+    CHECK(s.request(usb::kServe, {0, 1}) == 0 && files() == 2 && s.drive.hasDisk());
+    local.in = false;   // the card goes and comes while the program serves
+    CHECK(files() == 2 && local.given == 2);
+    CHECK(s.request(usb::kServe, {0, 0}) == 0 && files() == -0x15);
+    CHECK(s.request(usb::kServe, {0, 1}) == 0 && files() == 2);
+    local.in = true;
+    s.device->connected(false);   // the program is gone without a word
+    s.drive.doOrders();
+    CHECK(files() == 1);
+    local.in = false;
+    CHECK(files() == -0x15);
 }
 
 static void testDrive() {
@@ -461,7 +512,7 @@ int main(int, char** argv) {
         CHECK(p.got.empty());
         p.send(usb::kHello, 5, {1});
         CHECK(p.got.size() == 1 && p.got[0].type == 0x81 && p.got[0].id == 5);
-        CHECK(p.got[0].body == (Bytes{0, 1, 0, 5, 0, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8}));
+        CHECK(p.got[0].body == (Bytes{0, 1, 0, 6, 0, 1, 3, 1, 2, 3, 4, 5, 6, 7, 8}));
         p.send(0x22, 6, {});
         CHECK(p.got.size() == 2 && p.got[1].type == 0xA2 && p.got[1].id == 6 && p.got[1].body == Bytes{0x19});
         p.send(usb::kUpdate, 7, {'N', 'O', 'N', 'E'});
@@ -553,5 +604,6 @@ int main(int, char** argv) {
         CHECK(!p.device->listening());  // to the printer
     }
     testDrive();
+    testLocalDisk();
     std::puts("ok");
 }

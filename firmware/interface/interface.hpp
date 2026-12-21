@@ -13,7 +13,7 @@
 class Interface {
 public:
     static constexpr std::uint8_t kProtocol = 1, kHardware = 1;
-    static constexpr std::array<std::uint8_t, 3> kFirmware = {0, 5, 0};
+    static constexpr std::array<std::uint8_t, 3> kFirmware = {0, 6, 0};
     static constexpr std::size_t kKept = 32768;         // printer codes kept with nobody listening
     static constexpr std::size_t kHold = kKept - 2048;  // the Sharp waits from here on; the rest is for what is under way
     static constexpr std::uint32_t kLongest = 100'000;  // µs until a line without its 0D is sent
@@ -151,7 +151,7 @@ private:
         if (is(usb::kHello, 1)) {
             startAfresh();
             hello_ = true;
-            std::array<std::uint8_t, 15> body = {usb::kOk, kProtocol, kFirmware[0], kFirmware[1], kFirmware[2], kHardware, 1};
+            std::array<std::uint8_t, 15> body = {usb::kOk, kProtocol, kFirmware[0], kFirmware[1], kFirmware[2], kHardware, 3};
             std::memcpy(&body[7], serial_.data(), serial_.size());
             return send(f.type | usb::kReply, f.id, body.data(), body.size());
         }

@@ -47,8 +47,8 @@ Three rules follow from this:
 - **Firmware and `sde` together are the disk drive.** The firmware has the port and the commands, `sde` the disk.
 - **The firmware never looks inside a file.** It doesn't know whether `sde` converted it. It handles only what a real
   CE-140F does with the bytes (CE-140F spec, §5).
-- **The drive logic asks a file store, not USB.** In v1 the store is `sde`. In v2 an SD card is a second store with
-  the same operations (§6.4), and the drive logic stays as it is.
+- **The drive logic asks a file store, not USB.** The store is `sde`, or an SD card with the same operations (§5.1), and
+  the drive logic is the same for both.
 
 ## 3. Hardware
 
@@ -191,7 +191,7 @@ CE-140F spec, §4 and §5, complete, with these points:
 
 | Point | v1 |
 |---|---|
-| The drive | always answers while the interface has power. Without a store, commands get 15, "no disk", at once |
+| The drive | always answers while the interface has power. Without `sde`, X: is the SD card; without one too, commands get 15, "no disk", at once (§5.1) |
 | Number of drives | one or two, as `sde` says with `DRIVES` (§6.3); one until then |
 | X:, and Y: with two drives | what `sde` serves there: a host drive, a floppy image or the temporary disk of a `put` or `get`. The firmware doesn't know which. A drive with nothing in it gives 15 |
 | Y: with one drive | there is no Y:, as with a real CE-140F. Y: means the disk in X:, and a `COPY` between the two letters asks for the other disk (below) |
@@ -206,6 +206,24 @@ CE-140F spec, §4 and §5, complete, with these points:
 | `FILES` | the list as it was at command 05 |
 | `DSKF` | the store's free space, at most FFFFFF |
 | No answer from `sde` within 8 s | 1D. The Sharp gives up after about 10 s |
+
+### 5.1 Without `sde`: the SD card
+
+[Choice] Who has X: is decided anew at each disk command:
+
+| `sde` serves X: | SD card | X: is |
+|---|---|---|
+| yes | in or not | what `sde` serves |
+| no | in | the card's root folder, like a host drive |
+| no | not in | a drive without a disk: every command gives 15 |
+
+- "Serves" is from `SERVE` on to `SERVE` off or the end of the connection. A program that only listens to the printer
+  leaves the card in X:.
+- Before the change, the files open on the card are written.
+- The card is recognized by asking it, not by its detect line, which can stay open. A card without FAT12, FAT16 or FAT32 gives 1F.
+- There is no Y: without `sde`. A `COPY` between X: and Y: can't change to another card, for the sources stay on the first.
+- `DSKF` is the card's free space only if the card has it noted. Counting could take longer than the Sharp waits; it is then FFFFFF.
+- Files get the date 2026-01-01: there is no clock.
 
 Status codes are those of the CE-140F spec, §4.2. `sde` uses the same codes, and the firmware passes them on.
 
@@ -461,6 +479,5 @@ Each step ends with a test that must pass before the next.
 
 ## 11. v2
 
-Kept possible, not specified: an SD card as a second store, used while no computer serves; its files are served byte
-for byte. Printing to files on the card. Audio jacks for a real recorder, with its remote relay. A power supply and a
+The SD card is there (§5.1). Kept possible, not specified: printing to files on the card. Audio jacks for a real recorder, with its remote relay. A power supply and a
 clock chip. The Pico's pins for these are listed in [Wiring.md](hardware/Wiring.md).

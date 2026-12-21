@@ -10,9 +10,8 @@ pico_sdk_init()
 
 # The shared port code: the pinned copy, or a Calc-U checkout's port11 folder.
 set(PORT11_DIR "${CMAKE_CURRENT_LIST_DIR}/../port11" CACHE PATH "Folder that holds Port11/")
-# FatFs comes with the SDK, in TinyUSB, with a configuration that fits.
-set(FATFS_DIR "${PICO_SDK_PATH}/lib/tinyusb/lib/fatfs/source")
-add_executable(bringup main.cpp ../common/sd_card.cpp ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c
+include(../common/fatfs.cmake)
+add_executable(bringup main.cpp ../common/sd_card.cpp ${FATFS_SOURCES}
     ${PORT11_DIR}/Port11/Ce126pWire.cpp ${PORT11_DIR}/Port11/Ce140fWire.cpp
     ${PORT11_DIR}/Port11/Ce140fDrive.cpp)
 target_include_directories(bringup PRIVATE ../common ${PORT11_DIR} ${FATFS_DIR})

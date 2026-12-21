@@ -21,6 +21,9 @@ public:
     bool read(std::uint32_t block, std::uint8_t* to);
     bool write(std::uint32_t block, const std::uint8_t* from);
 
+    // Whether the card that was started is still in: a new one, or this one after it was out, isn't.
+    bool stillIn();
+
     bool started() const { return started_; }
     std::uint32_t blocks() const { return blocks_; }
     // SDHC or SDXC: addressed in blocks.

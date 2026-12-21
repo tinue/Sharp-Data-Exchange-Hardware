@@ -168,6 +168,14 @@ bool SdCard::startCard() {
     return true;
 }
 
+bool SdCard::stillIn() {
+    if (!started_) return false;
+    const Selected selected;
+    const std::uint8_t first = command(13, 0);
+    exchange();   // the second byte tells of an earlier error, not of another card
+    return started_ = first == 0;
+}
+
 std::uint32_t SdCard::setClock(std::uint32_t hertz) { return spi_set_baudrate(spi0, hertz); }
 
 bool SdCard::read(std::uint32_t block, std::uint8_t* to) {
