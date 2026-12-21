@@ -1,6 +1,6 @@
 // Bring-up of the breadboard: set and read every line by hand, find which
 // output reaches which input, and take the Sharp's device select, printer bytes and disk commands, with a
-// small test disk in memory.
+// small test disk in memory. Also tests an SD card.
 // Commands come over USB serial, or the UART on GP0 and GP1.
 
 #include <cctype>
@@ -13,6 +13,7 @@
 #include "pico/util/queue.h"
 
 #include "board.hpp"
+#include "card_test.hpp"
 #include "test_disk.hpp"
 
 namespace {
@@ -290,6 +291,7 @@ void help() {
            "  m      select monitor and printer on / off: for the Sharp\n"
            "  e      with the select monitor: show every edge, on / off\n"
            "  p      look again for the 33k of each input. With the Sharp unplugged\n"
+           "  c      test the SD card: writes a file, compares and deletes it\n"
            "  ?      this help\n");
 }
 
@@ -314,7 +316,7 @@ void command(int c) {
         findResistors();
         return showResistors();
     }
-    const bool known = c == 'd' || c == 'a' || c == 'A' || c == 'x' || c == 'X' || c == 'r' || c == 't';
+    const bool known = c == 'd' || c == 'a' || c == 'A' || c == 'x' || c == 'X' || c == 'r' || c == 't' || c == 'c';
     if (!known) {
         if (!isspace(c)) printf("unknown command, ? for help\n");
         return;
@@ -324,6 +326,7 @@ void command(int c) {
         return;
     }
     if (c == 't') return test();
+    if (c == 'c') return card_test::run();
     if (c == 'a' || c == 'A') gpio_put(kAck, c == 'A');
     else if (c == 'x' || c == 'X') gpio_put(kXin, c == 'X');
     else if (c == 'r') release();

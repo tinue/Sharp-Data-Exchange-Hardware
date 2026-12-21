@@ -10,15 +10,18 @@ pico_sdk_init()
 
 # The shared port code: the pinned copy, or a Calc-U checkout's port11 folder.
 set(PORT11_DIR "${CMAKE_CURRENT_LIST_DIR}/../port11" CACHE PATH "Folder that holds Port11/")
-add_executable(bringup main.cpp ${PORT11_DIR}/Port11/Ce126pWire.cpp ${PORT11_DIR}/Port11/Ce140fWire.cpp
+# FatFs comes with the SDK, in TinyUSB, with a configuration that fits.
+set(FATFS_DIR "${PICO_SDK_PATH}/lib/tinyusb/lib/fatfs/source")
+add_executable(bringup main.cpp ../common/sd_card.cpp ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c
+    ${PORT11_DIR}/Port11/Ce126pWire.cpp ${PORT11_DIR}/Port11/Ce140fWire.cpp
     ${PORT11_DIR}/Port11/Ce140fDrive.cpp)
-target_include_directories(bringup PRIVATE ../common ${PORT11_DIR})
+target_include_directories(bringup PRIVATE ../common ${PORT11_DIR} ${FATFS_DIR})
 target_compile_options(bringup PRIVATE -Wall -Wextra)
 # From RAM: code that comes from the flash for the first time delays ACK, by 71 us as measured.
 pico_set_binary_type(bringup copy_to_ram)
 # Specification §8.3, E5: takes over GP15 for a moment.
 target_compile_definitions(bringup PRIVATE PICO_RP2040_USB_DEVICE_ENUMERATION_FIX=1)
-target_link_libraries(bringup pico_stdlib pico_multicore pico_util hardware_adc)
+target_link_libraries(bringup pico_stdlib pico_multicore pico_util hardware_adc hardware_spi)
 pico_enable_stdio_usb(bringup 1)
 pico_enable_stdio_uart(bringup 1)
 pico_add_extra_outputs(bringup)

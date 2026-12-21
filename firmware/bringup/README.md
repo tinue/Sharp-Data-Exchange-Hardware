@@ -55,6 +55,21 @@ GP26) and I17 to I9 (XOUT to GP27): `s` then shows both voltages, and `e` with t
 At its start, and with `p`, the firmware looks for the 33 kΩ to ground of each input and switches off the internal
 pull-down only where it finds one. Unplug the Sharp for this.
 
+## 3. The SD card
+
+For v2 (Specification §11). A 3.3 V microSD module is wired as [Wiring](../../hardware/Wiring.md) reserves the pins;
+tested with Adafruit's "MicroSD card breakout board+", which takes 5 V:
+
+| Module | Pico |
+|---|---|
+| 5V, GND | 5 V rail, ground rail |
+| CLK, DI, DO, CS | GP2, GP3, GP4, GP5 |
+| CD, can stay open | GP8 |
+
+The card must be FAT32 or FAT16, not exFAT. Unplug the Sharp and type `c`. The test shows the card and its file system,
+then writes a file, reads it back and compares it, at 1, 4 and 12.5 MHz. It ends with `SD card PASSED`. It deletes its file,
+`SHARP-INTERFACE-TEST.TMP`, and touches no other. All transfers carry checksums: a bad wire gives an error with its reason.
+
 ## The logic's own test
 
 ```
