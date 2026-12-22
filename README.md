@@ -67,7 +67,7 @@ the two, even through the computer's USB ground, shorts the Sharp's batteries. R
 | File | Content |
 |---|---|
 | [Specification.md](Specification.md) | what v1 does: the parts, the port, the USB protocol, the tests, the open points |
-| [Code-Sharing.md](Code-Sharing.md) | how the port code is shared with the emulator Calc-U-1403 |
+| [Code-Sharing.md](Code-Sharing.md) | how the port code is shared with the emulator Calc-U-1600 |
 | [hardware/schematic.svg](hardware/schematic.svg) | the schematic, also as a [PDF](hardware/schematic.pdf) |
 | [hardware/breadboard.svg](hardware/breadboard.svg) | the same circuit on one breadboard, laid out for the fewest pieces to plug in |
 | [hardware/Wiring.md](hardware/Wiring.md) | parts, the wiring pin by pin, and every hole on the breadboard |

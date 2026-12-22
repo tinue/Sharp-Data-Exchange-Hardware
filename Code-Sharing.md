@@ -1,4 +1,4 @@
-# Sharing code with Calc-U-1403 (H8)
+# Sharing code with Calc-U-1600 (H8)
 
 2026-12-20, decided. Written against Calc-U `fbd5bec6`; what is done since is in the [order of work](#order-of-work).
 

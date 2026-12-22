@@ -7,7 +7,7 @@ decided here. **[Assumed]** must be checked on hardware.
 
 | Short name | Document |
 |---|---|
-| CE-140F spec | `CE-140F-Disk-Drive.md`, Calc-U, `products/calc-u-1403/docs/developer/` |
+| CE-140F spec | `CE-140F-Disk-Drive.md`, Calc-U, `products/calc-u-1600/sc61860/docs/developer/` |
 | CE-126P spec | `CE-126P-Printer.md`, same folder |
 | Port reference | `Shared/11-Pin-Port.md`, PC-1403-Ref |
 | Tape reference | `Shared/Tape-Format.md`, PC-1403-Ref |
@@ -301,7 +301,7 @@ program counts a `put` as done when the last byte is read and the device has bee
 The program's side, in `sde`:
 
 - **A disk is served byte for byte.** It is a host drive (a folder that holds files as the Sharp saves them), one side of a
-  floppy image, or a temporary disk. A host drive looks to the Sharp exactly as it does in Calc-U-1403.
+  floppy image, or a temporary disk. A host drive looks to the Sharp exactly as it does in Calc-U-1600.
 - **`put` and `get` use a temporary disk** in memory. For `put` it holds the one file, already converted, and `sde` shows
   the command, `LOAD "X:SUM"`. For `get` it is empty: the Sharp saves on it, and `sde` converts the finished file.
 - **Conversion on the fly** of a served folder is possible later, as an option of `sde` that is off by default. The
@@ -386,14 +386,14 @@ is the current one.
 
 | Part | Language | Content | From |
 |---|---|---|---|
-| Port: select and bytes | C++ | §4.2 to §4.4 | Calc-U-1403: `Port11Select`, `Ce140fWire`, the select and data part of `Ce126p` |
-| Drive | C++ | §5: frames, open files, `INPUT#` items | Calc-U-1403: `Ce140fDrive` |
+| Port: select and bytes | C++ | §4.2 to §4.4 | Calc-U-1600: `Port11Select`, `Ce140fWire`, the select and data part of `Ce126p` |
+| Drive | C++ | §5: frames, open files, `INPUT#` items | Calc-U-1600: `Ce140fDrive` |
 | File store | C++ | an interface with §6.4's operations; in v1 one implementation, over USB | new; takes the place of `Ce140fVolume` |
 | Messages | C++ | §6: frames and messages | new |
 | Tape | C++ | §7 | new |
 | Messages, disks (folder, floppy image, temporary), conversion, printer text | Rust | the computer's side | new, in `sharpdx-io` |
 
-- **Why C++ and not Rust:** Calc-U-1403's drive is C++, uses the standard library only, and is tested against the real
+- **Why C++ and not Rust:** Calc-U-1600's drive is C++, uses the standard library only, and is tested against the real
   ROM. `sde` needs no drive logic, so a Rust firmware would share only the messages with it.
 - **The messages exist twice,** in C++ and in Rust. One file of test frames, with their bytes, is checked by both.
 - The drive and the messages build and run their tests on the computer, without a Pico.
@@ -402,7 +402,7 @@ is the current one.
 
 ### 8.2 What changes in Calc-U's code
 
-| Point | In Calc-U-1403 | Here |
+| Point | In Calc-U-1600 | Here |
 |---|---|---|
 | Time | the emulated board's cycles, 256 000 a second | the Pico's microsecond timer |
 | Lines | a call for each change of a line | the same calls, made from the GPIOs after the 2 µs filter |

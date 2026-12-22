@@ -1,7 +1,7 @@
 # Bring-up firmware
 
 Tests the breadboard, first alone and then with a Sharp. It is not the start of the real firmware,
-but it already runs the port code that Calc-U-1403 and the real firmware share ([port11.sh](../port11.sh) fetches it).
+but it already runs the port code that Calc-U-1600 and the real firmware share ([port11.sh](../port11.sh) fetches it).
 
 ## Build and load
 
